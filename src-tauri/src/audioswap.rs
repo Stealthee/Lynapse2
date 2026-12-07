@@ -237,6 +237,16 @@ fn apply_moves(k: Kind, moves: Vec<(u64, String)>) {
 fn default_dev(k: Kind) -> String { run("pactl", &[&format!("get-default-{}", k.name())]).trim().to_string() }
 fn set_default(k: Kind, to: &str) { let _ = Command::new("pactl").args([&format!("set-default-{}", k.name()), to]).output(); }
 
+/// Should the default device change too? Only when it is the (now silent) headset; anything else is the user's choice.
+/// `was` = what to restore later, empty if we didn't touch it.
+fn plan_default(k: Kind, cur: &str, to: &str, first: bool, was: &mut String) -> bool {
+    // still on our own sink, e.g. after a crash: keep what we knew
+    if cur == to && k == Kind::Sink { return false }
+    let change = cur != to && is_headset(k, cur);
+    if first { was.clear() }
+    if change && was.is_empty() { *was = cur.to_string() }
+    change
+}
 fn away_dev(k: Kind, cfg: &Config) -> &str { if k == Kind::Sink { SWAP } else { &cfg.mic } }
 
 /// Move everything to the speakers / other mic. `first` = the headset was just switched off.
@@ -251,13 +261,12 @@ fn to_away(cfg: &Config, sv: &mut Saved, first: bool) {
         let homes: Vec<_> = moved.iter().filter(|(_, d)| !d.is_empty()).map(|(a, d)| (a.clone(), d.clone())).collect();
         (if k == Kind::Sink { &mut sv.home_sinks } else { &mut sv.home_sources }).extend(homes);
         let cur = default_dev(k);
-        if first && cur != to { *(if k == Kind::Sink { &mut sv.sink } else { &mut sv.source }) = cur.clone() }
+        let default = plan_default(k, &cur, to, first, if k == Kind::Sink { &mut sv.sink } else { &mut sv.source });
         // saved before anything moves, so a crash halfway can still be undone
         sv.away = true;
         write_json(&saved_path(), sv);
         apply_moves(k, moves);
-        // later passes only correct a default that is still the (silent) headset; another choice is the user's
-        if cur != to && (first || is_headset(k, &cur)) { set_default(k, to) }
+        if default { set_default(k, to) }
     }
     sv.away = true;
 }
@@ -271,7 +280,9 @@ fn to_home(cfg: &Config, sv: &mut Saved, fresh: bool) {
         if fresh {
             let was = if k == Kind::Sink { &sv.sink } else { &sv.source };
             let to = if have.contains(was) { was.clone() } else { raw.clone() };
-            if !away.is_empty() && default_dev(k) == away && !to.is_empty() { set_default(k, &to) }
+            // the swap mic may simply be the user's own default: only take it back if we set it
+            let ours = k == Kind::Sink || !was.is_empty();
+            if ours && !away.is_empty() && default_dev(k) == away && !to.is_empty() { set_default(k, &to) }
         }
         let moved = if k == Kind::Sink { &mut sv.sinks } else { &mut sv.sources };
         if away.is_empty() { moved.clear(); continue }
@@ -683,6 +694,20 @@ mod tests {
         let m: BTreeMap<String, String> = [("Chrome".into(), "headset".into())].into();
         assert_eq!(plan_strays(Kind::Source, &[st(1, "parecord", "mic", true), st(2, "x", "mic", false), st(3, "Chrome", "mic", false)], &have(&["mic", "headset"]), "mic", "headset", &m),
                    vec![(3, "headset".into())]);
+    }
+    #[test]
+    fn default_changes_only_if_it_was_the_headset() {
+        let mut was = "old".to_string();
+        assert!(!plan_default(Kind::Sink, "desk_speakers", SWAP, true, &mut was));
+        assert_eq!(was, "");
+        assert!(plan_default(Kind::Sink, GAME, SWAP, true, &mut was));
+        assert_eq!(was, GAME);
+        assert!(!plan_default(Kind::Sink, SWAP, SWAP, false, &mut was));
+        assert_eq!(was, GAME);
+        // the swap mic already is the user's default: nothing to change, nothing to restore
+        let mut was = "headset".to_string();
+        assert!(!plan_default(Kind::Source, "mic", "mic", true, &mut was));
+        assert_eq!(was, "");
     }
     #[test]
     fn finds_hidden_monitors() {
