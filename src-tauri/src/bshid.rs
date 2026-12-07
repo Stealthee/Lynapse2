@@ -1,4 +1,5 @@
-// BlackShark V3 Pro over /dev/hidraw: a userspace stand-in for the razerkraken kernel driver.
+// BlackShark V3 Pro and V3 over /dev/hidraw: a userspace stand-in for the razerkraken kernel driver.
+// Also the registry of all hidraw-driven devices; the Viper V3 Pro mouse itself is in mousehid.rs.
 //
 // Used only when no razerkraken driver is bound to the headset (e.g. the CachyOS EAC kernel,
 // which refuses unsigned DKMS modules). The kernel's own hid-generic driver then owns the dongle's
@@ -24,7 +25,7 @@ use parking_lot::{Condvar, Mutex};
 use std::{
     fs,
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, LazyLock,
@@ -37,6 +38,8 @@ pub const VROOT: &str = "/razerctl-hidraw";
 const VID: &str = "1532";
 const PID_PRO: &str = "0577"; // 2.4 GHz dongle
 const PID_PRO_WIRED: &str = "0576"; // USB-C cable
+const PID_V3: &str = "057a"; // plain V3: dongle
+const PID_V3_WIRED: &str = "0579"; // plain V3: cable
 const LEN: usize = 64;
 const EQ_SLOTS: i64 = 9;
 
@@ -164,6 +167,30 @@ fn eq_frames(slot: u8, custom: Option<&[i64; 10]>) -> [[u8; LEN]; 5] {
     ]
 }
 
+/// The plain V3's preset write (razer_blackshark_build_eq_cmds): it always carries the curve. Slots 0..4 only.
+fn v3_eq_frames(slot: u8, bands: &[i64; 10], dir: u8) -> [[u8; LEN]; 5] {
+    const AP: [[u8; 3]; 5] = [[0, 0, 1], [1, 1, 1], [3, 3, 1], [2, 2, 1], [4, 0x0a, 0]];
+    let ap = AP[slot as usize];
+    let f = |class: u8, cmd: u8, args: &[u8]| {
+        let mut b = pro(class, cmd, args);
+        b[9] = dir;
+        crc(&mut b);
+        b
+    };
+    let mut data = [0u8; 11];
+    data[0] = slot;
+    for i in 0..10 {
+        data[1 + i] = band(bands[i]);
+    }
+    [
+        set(0xe1, 0x01, dir),
+        f(0x95, 0x0b, &data),
+        f(0xe0, 0x06, &[slot, ap[0], 1, 1, ap[1], ap[2]]),
+        set(0xe1, 0x02, dir),
+        f(0xeb, 0x0b, &[slot, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0]),
+    ]
+}
+
 // ---------------------------------------------------------------- telemetry cache
 
 /// Mirrors the driver's cached_* / pushed_* fields. -1 = unknown.
@@ -189,6 +216,8 @@ struct Cache {
     indicator_led: i64,
     eq_query_slot: i64,
     eq_query_bands: [i64; 10],
+    /// plain V3: last curve written (its headphone_eq reads back "<slot> b0..b9")
+    eq_bands: [i64; 10],
     /// bumped on every vendor frame received (the driver's "vendor_response" completion)
     frames: u64,
 }
@@ -216,6 +245,7 @@ impl Default for Cache {
             indicator_led: -1,
             eq_query_slot: -1,
             eq_query_bands: [0; 10],
+            eq_bands: [0; 10],
             frames: 0,
         }
     }
@@ -227,7 +257,7 @@ enum Event {
 }
 
 /// razer_blackshark_v3_cache. Returns an event to act on outside the lock.
-fn absorb(c: &mut Cache, d: &[u8]) -> Option<Event> {
+fn absorb(c: &mut Cache, d: &[u8], is_pro: bool) -> Option<Event> {
     c.frames += 1;
     let mut ev = None;
     if (d[11] == 0x01 || d[11] == 0x02) && d[12] >= 1 {
@@ -257,6 +287,9 @@ fn absorb(c: &mut Cache, d: &[u8]) -> Option<Event> {
             // GET 0x65 answers cnt=2 [0x00, on], mirroring the 0xe5 SET args (0x66 always says 0;
             // verified on hardware 2026-11-24)
             0x65 if d[12] >= 2 && d[14] <= 1 => c.prompts = d[14] as i64,
+            // plain V3: 0x65 is the game/chat balance (one value) and prompts read back on 0x66
+            0x65 if !is_pro && d[12] == 1 && v <= 20 => c.game_chat = v as i64,
+            0x66 if !is_pro && v <= 1 => c.prompts = v as i64,
             0x6a if v <= 3 => c.fn_button = v as i64,
             // THX reads back on 0x1e (SET 0x9e minus 0x80, like every other setting); 0x9e itself
             // always answers 0, including the reply to a SET (verified on hardware 2026-11-24)
@@ -304,10 +337,14 @@ pub struct Dev {
 
 impl Dev {
     fn dir(&self) -> u8 {
-        if self.pid == PID_PRO_WIRED { 0x00 } else { 0x80 }
+        if self.dongle() { 0x80 } else { 0x00 }
     }
     fn dongle(&self) -> bool {
-        self.pid == PID_PRO
+        self.pid == PID_PRO || self.pid == PID_V3
+    }
+
+    fn is_pro(&self) -> bool {
+        self.pid == PID_PRO || self.pid == PID_PRO_WIRED
     }
 
     fn raw_write(&self, f: &mut fs::File, buf: &[u8]) -> io::Result<()> {
@@ -357,7 +394,8 @@ impl Dev {
     }
 
     fn battery_query(&self) {
-        let _ = self.send(&pro(0x21, 0x00, &[0x00]));
+        // the Pro wants an argument byte here, the plain V3 none
+        let _ = self.send(&pro(0x21, 0x00, if self.is_pro() { &[0x00] } else { &[] }));
     }
     fn charging_query(&self) {
         let _ = self.send(&pro(0x2a, 0x00, &[]));
@@ -365,14 +403,17 @@ impl Dev {
 
     /// razer_blackshark_v3_prime_caches: one GET per class the headset never pushes unprompted.
     fn prime(&self) {
-        const GETTERS: [u8; 12] = [0x02, 0x19, 0x2c, 0x5f, 0x1e, 0x12, 0x16, 0x55, 0x5c, 0x65, 0x5d, 0x6a];
-        for g in GETTERS {
+        const PRO: &[u8] = &[0x02, 0x19, 0x2c, 0x5f, 0x1e, 0x12, 0x16, 0x55, 0x5c, 0x65, 0x5d, 0x6a];
+        // As the driver's sweep of a real V3, with battery and charging last. One exception: the driver reads THX with
+        // 0x9e, which is really the SET; 0x1e is its getter.
+        const V3: &[u8] = &[0x02, 0x19, 0x2c, 0x5f, 0x1e, 0x16, 0x55, 0x5c, 0x65, 0x5d, 0x66, 0x6a, 0x21, 0x2a];
+        for &g in if self.is_pro() { PRO } else { V3 } {
             if !self.alive.load(Ordering::SeqCst) {
                 return;
             }
             // 0x65 is multiplexed: its first arg selects the sub-setting (0x00 = audio prompts). Without
             // it the firmware reuses whatever byte the previous frame left there and answers 0xff.
-            let args: &[u8] = if g == 0x65 { &[0x00] } else { &[] };
+            let args: &[u8] = if g == 0x65 && self.is_pro() { &[0x00] } else { &[] };
             let _ = self.send(&pro(g, 0x00, args));
             thread::sleep(Duration::from_millis(120));
         }
@@ -418,7 +459,7 @@ impl Dev {
 
     // ------------------------------------------------------------ attributes
 
-    fn attrs(&self) -> Vec<&'static str> {
+    fn attr_names(&self) -> Vec<&'static str> {
         let mut a = vec![
             "audio_function_button",
             "audio_prompts",
@@ -433,14 +474,13 @@ impl Dev {
             "mic_eq",
             "mic_eq_preset",
             "mic_mute",
-            "v3pro_anc",
-            "v3pro_headphone_eq",
-            "v3pro_power_save",
-            "v3pro_sidetone",
-            "v3pro_thx_spatial_audio",
-            "v3pro_ultra_low_latency",
             "version",
         ];
+        if self.is_pro() {
+            a.extend(["v3pro_anc", "v3pro_headphone_eq", "v3pro_power_save", "v3pro_sidetone", "v3pro_thx_spatial_audio", "v3pro_ultra_low_latency"]);
+        } else {
+            a.extend(["headphone_eq", "wireless_power_save", "sidetone", "thx_spatial_audio", "ultra_low_latency"]);
+        }
         if self.dongle() {
             a.push("indicator_led");
         }
@@ -448,8 +488,8 @@ impl Dev {
         a
     }
 
-    fn read_attr(&self, attr: &str) -> io::Result<String> {
-        if !self.attrs().contains(&attr) || attr == "mic_eq" {
+    fn read_text(&self, attr: &str) -> io::Result<String> {
+        if !self.attr_names().contains(&attr) || attr == "mic_eq" {
             // mic_eq is write-only in the driver (0220)
             return Err(io::Error::from(if attr == "mic_eq" { io::ErrorKind::PermissionDenied } else { io::ErrorKind::NotFound }));
         }
@@ -459,19 +499,23 @@ impl Dev {
         let c = self.cache.lock().clone();
         let s = match attr {
             "version" => "hidraw".to_string(),
-            "device_type" => format!("Razer BlackShark V3 Pro ({})", if self.dongle() { "Wireless" } else { "Wired" }),
+            "device_type" => format!("{} ({})", self.name(), if self.dongle() { "Wireless" } else { "Wired" }),
             "firmware_version" => match c.fw {
                 Some(v) => format!("v{}.{}.{}", v[0], v[1], v[2]),
                 None => "v1.0".into(),
             },
             "charge_level" => (if c.battery_pct >= 0 { c.battery_pct * 255 / 100 } else { -1 }).to_string(),
             "charge_status" => c.charging.to_string(),
-            "v3pro_sidetone" => c.sidetone.to_string(),
-            "v3pro_thx_spatial_audio" => c.thx.to_string(),
+            "v3pro_sidetone" | "sidetone" => c.sidetone.to_string(),
+            "v3pro_thx_spatial_audio" | "thx_spatial_audio" => c.thx.to_string(),
             "v3pro_anc" => format!("{} {}", c.anc_mode, c.anc_level),
-            "v3pro_ultra_low_latency" => c.ull.to_string(),
-            "v3pro_power_save" => c.power_save.to_string(),
+            "v3pro_ultra_low_latency" | "ultra_low_latency" => c.ull.to_string(),
+            "v3pro_power_save" | "wireless_power_save" => c.power_save.to_string(),
             "v3pro_headphone_eq" => c.eq_profile.to_string(),
+            "headphone_eq" => {
+                let b: Vec<String> = c.eq_bands.iter().map(|v| v.to_string()).collect();
+                format!("{} {}", c.eq_profile, b.join(" "))
+            }
             "mic_eq_preset" => c.mic_eq_preset.to_string(),
             "mic_mute" => c.mic_muted.to_string(),
             "eq_slot" => {
@@ -495,10 +539,13 @@ impl Dev {
             let _ = self.send(&get(0x00, self.dir()));
         }
         let s = self.cache.lock().serial.clone();
-        if s.is_empty() { "BS_V3PRO_000000".into() } else { s }
+        if s.is_empty() { if self.is_pro() { "BS_V3PRO_000000" } else { "BS000000000000" }.into() } else { s }
     }
 
-    fn write_attr(&self, attr: &str, raw: &[u8]) -> io::Result<()> {
+    fn write_text(&self, attr: &str, raw: &[u8]) -> io::Result<()> {
+        if !self.attr_names().contains(&attr) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         let text = String::from_utf8_lossy(raw);
         let text = text.trim();
         let inval = || io::Error::from(io::ErrorKind::InvalidInput);
@@ -515,6 +562,45 @@ impl Dev {
                 let v = (int()? != 0) as u8;
                 self.send(&pro(0x9e, 0x01, &[v, 0]))?;
                 self.cache.lock().thx = v as i64;
+            }
+            "sidetone" => {
+                let v = int()?.min(15) as u8;
+                self.send(&set(0x98, 0x01, dir))?; // enable
+                self.send(&set(0x99, v, dir))?;
+                self.cache.lock().sidetone = v as i64;
+            }
+            "thx_spatial_audio" => {
+                let v = (int()? != 0) as u8;
+                self.send(&set(0x9e, v, dir))?;
+                self.cache.lock().thx = v as i64;
+            }
+            "ultra_low_latency" => {
+                let v = (int()? != 0) as u8;
+                self.send(&set(0xdf, v, dir))?;
+                self.cache.lock().ull = v as i64;
+            }
+            "wireless_power_save" => {
+                // the V3 only knows these four
+                let v = match int()? { 0..=15 => 15u8, 16..=30 => 30, 31..=45 => 45, _ => 60 };
+                self.send(&set(0xac, v, dir))?;
+                self.cache.lock().power_save = v as i64;
+            }
+            "headphone_eq" => {
+                let v = ints()?;
+                // "<slot> b0..b9", or ten bands for the Game slot
+                let (slot, b) = match v.len() { 11 => (v[0], &v[1..]), 10 => (1, &v[..]), _ => return Err(inval()) };
+                if !(0..5).contains(&slot) {
+                    return Err(inval());
+                }
+                let b: [i64; 10] = std::array::from_fn(|i| b[i].clamp(-6, 6));
+                let mut f = self.file.lock();
+                for fr in v3_eq_frames(slot as u8, &b, dir) {
+                    self.send_locked(&mut f, &fr, Duration::from_millis(1000))?;
+                }
+                drop(f);
+                let mut c = self.cache.lock();
+                c.eq_profile = slot;
+                c.eq_bands = b;
             }
             "v3pro_anc" => {
                 let v = ints()?;
@@ -615,7 +701,7 @@ impl Dev {
                 self.cache.lock().prompts = v as i64;
             }
             _ => {
-                return Err(io::Error::from(if self.attrs().contains(&attr) {
+                return Err(io::Error::from(if self.attr_names().contains(&attr) {
                     io::ErrorKind::PermissionDenied // read-only attribute
                 } else {
                     io::ErrorKind::NotFound
@@ -648,7 +734,7 @@ fn open(node: &str, pid: &str) -> io::Result<Arc<Dev>> {
         loop {
             match rd.read(&mut buf) {
                 Ok(n) if n == LEN && buf[0] == 0x02 => {
-                    let ev = absorb(&mut d.cache.lock(), &buf);
+                    let ev = absorb(&mut d.cache.lock(), &buf, d.is_pro());
                     d.cv.notify_all();
                     if let Some(Event::LinkUp) = ev {
                         d.on_link_up();
@@ -665,7 +751,9 @@ fn open(node: &str, pid: &str) -> io::Result<Arc<Dev>> {
         }
     })?;
 
-    // RF_WAKE keep-alive: output report 5 [05 00] every 3.5 s, first after 750 ms
+    // RF_WAKE keep-alive: output report 5 [05 00] every 3.5 s, first after 750 ms. The driver only does this and the
+    // probe-time handshake for the Pro.
+    if dev.is_pro() {
     let d = dev.clone();
     thread::Builder::new().name(format!("bshid-ka-{node}")).spawn(move || {
         thread::sleep(Duration::from_millis(750));
@@ -677,12 +765,15 @@ fn open(node: &str, pid: &str) -> io::Result<Arc<Dev>> {
             thread::sleep(Duration::from_millis(3500));
         }
     })?;
+    }
 
     // probe-time handshake + battery, then the deferred cache prime at 1.5 s
     let d = dev.clone();
     thread::Builder::new().name(format!("bshid-init-{node}")).spawn(move || {
-        d.handshake();
-        d.battery_query();
+        if d.is_pro() {
+            d.handshake();
+            d.battery_query();
+        }
         let wait = Duration::from_millis(1500).saturating_sub(d.started.elapsed());
         thread::sleep(wait);
         d.prime();
@@ -693,14 +784,33 @@ fn open(node: &str, pid: &str) -> io::Result<Arc<Dev>> {
 
 // ---------------------------------------------------------------- discovery / registry
 
-static DEVS: LazyLock<Mutex<Vec<Arc<Dev>>>> = LazyLock::new(|| Mutex::new(vec![]));
+/// A device driven over hidraw, shown to the rest of razerctl as a sysfs-style dir.
+pub trait Backend: Send + Sync {
+    fn node(&self) -> &str;
+    fn pid(&self) -> &str;
+    /// the virtual dir
+    fn path(&self) -> String;
+    fn name(&self) -> &'static str;
+    /// "headset" / "mouse"
+    fn kind(&self) -> &'static str;
+    fn conn(&self) -> &'static str;
+    fn is_alive(&self) -> bool;
+    fn attrs(&self) -> Vec<&'static str>;
+    fn read_attr(&self, attr: &str) -> io::Result<Vec<u8>>;
+    fn write_attr(&self, attr: &str, raw: &[u8]) -> io::Result<()>;
+}
+
+static DEVS: LazyLock<Mutex<Vec<Arc<dyn Backend>>>> = LazyLock::new(|| Mutex::new(vec![]));
+
+const HEADSETS: [&str; 4] = [PID_PRO, PID_PRO_WIRED, PID_V3, PID_V3_WIRED];
+const MICE: [&str; 2] = [crate::mousehid::PID_WIRED, crate::mousehid::PID_DONGLE];
 
 fn read_trim(p: &Path) -> Option<String> {
     fs::read_to_string(p).ok().map(|s| s.trim().to_string())
 }
 
-/// hidraw nodes of a BlackShark V3 Pro that no razerkraken driver owns:
-/// (node, pid, usb interface number).
+/// hidraw nodes of our devices that no OpenRazer driver owns: (node, pid, usb interface number).
+/// RAZERCTL_FORCE_HIDRAW=1 (testing): mice too that razermouse owns. Not headsets, the driver swallows their replies.
 fn candidates() -> Vec<(String, String, String)> {
     let mut out = vec![];
     let Ok(rd) = fs::read_dir("/sys/class/hidraw") else { return out };
@@ -720,7 +830,11 @@ fn candidates() -> Vec<(String, String, String)> {
             continue;
         }
         let pid = format!("{:0>4}", p[2]);
-        if pid != PID_PRO && pid != PID_PRO_WIRED || drv == "razerkraken" {
+        let mouse = MICE.contains(&pid.as_str());
+        if !mouse && !HEADSETS.contains(&pid.as_str()) || drv == "razerkraken" {
+            continue;
+        }
+        if drv == "razermouse" && std::env::var_os("RAZERCTL_FORCE_HIDRAW").is_none() {
             continue;
         }
         let ifn = fs::canonicalize(&hid)
@@ -728,6 +842,10 @@ fn candidates() -> Vec<(String, String, String)> {
             .and_then(|h| h.parent().map(|u| u.join("bInterfaceNumber")))
             .and_then(|f| read_trim(&f))
             .unwrap_or_default();
+        // only the mouse's first interface takes settings; the others are its keyboard/macro reports
+        if mouse && ifn != "00" {
+            continue;
+        }
         out.push((node, pid, ifn));
     }
     // the Razer vendor interface is #5; prefer it if a model ever exposes several HID interfaces
@@ -747,25 +865,26 @@ pub fn list(p: impl AsRef<Path>) -> Option<Vec<String>> {
     if !p.starts_with(VROOT) {
         return None;
     }
-    Some(route(p).map(|(d, _)| d.attr_list()).unwrap_or_default())
+    Some(route(p).map(|(d, _)| d.attrs().into_iter().map(String::from).collect()).unwrap_or_default())
 }
 
 /// Keep the registry in sync with what is plugged in. Called from razerctl's device scan.
 /// RAZERCTL_NO_HIDRAW=1 disables the fallback entirely.
-pub fn refresh() -> Vec<Arc<Dev>> {
+pub fn refresh() -> Vec<Arc<dyn Backend>> {
     if std::env::var_os("RAZERCTL_NO_HIDRAW").is_some() {
         return vec![];
     }
     let want = candidates();
     let mut devs = DEVS.lock();
-    devs.retain(|d| d.alive.load(Ordering::SeqCst) && want.iter().any(|(n, p, _)| *n == d.node && *p == d.pid));
+    devs.retain(|d| d.is_alive() && want.iter().any(|(n, p, _)| n == d.node() && p == d.pid()));
     for (node, pid, _) in want {
-        if devs.iter().any(|d| d.node == node) {
+        if devs.iter().any(|d| d.node() == node) {
             continue;
         }
-        match open(&node, &pid) {
+        let opened = if MICE.contains(&pid.as_str()) { crate::mousehid::open(&node, &pid) } else { open(&node, &pid).map(|d| d as Arc<dyn Backend>) };
+        match opened {
             Ok(d) => {
-                eprintln!("razerctl: BlackShark V3 Pro on /dev/{node} without razerkraken, using the hidraw backend");
+                eprintln!("razerctl: {} on /dev/{node} without its OpenRazer driver, using the hidraw backend", d.name());
                 devs.push(d);
             }
             Err(e) => eprintln!("razerctl: /dev/{node}: {e} (hidraw backend not available)"),
@@ -774,31 +893,46 @@ pub fn refresh() -> Vec<Arc<Dev>> {
     devs.clone()
 }
 
-impl Dev {
-    pub fn path(&self) -> String {
+impl Backend for Dev {
+    fn node(&self) -> &str {
+        &self.node
+    }
+    fn path(&self) -> String {
         format!("{VROOT}/{}", self.node)
     }
-    pub fn pid(&self) -> &str {
+    fn pid(&self) -> &str {
         &self.pid
     }
-    pub fn conn(&self) -> &'static str {
+    fn name(&self) -> &'static str {
+        if self.is_pro() { "Razer BlackShark V3 Pro" } else { "Razer BlackShark V3" }
+    }
+    fn kind(&self) -> &'static str {
+        "headset"
+    }
+    fn conn(&self) -> &'static str {
         if self.dongle() { "wireless" } else { "wired" }
     }
-    pub fn attr_list(&self) -> Vec<String> {
-        self.attrs().into_iter().map(String::from).collect()
+    fn attrs(&self) -> Vec<&'static str> {
+        self.attr_names()
     }
-    pub fn is_alive(&self) -> bool {
+    fn read_attr(&self, attr: &str) -> io::Result<Vec<u8>> {
+        self.read_text(attr).map(String::into_bytes)
+    }
+    fn write_attr(&self, attr: &str, raw: &[u8]) -> io::Result<()> {
+        self.write_text(attr, raw)
+    }
+    fn is_alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
     }
 }
 
 /// (device, attribute) for a path under the virtual root.
-fn route(p: &Path) -> Option<(Arc<Dev>, String)> {
+fn route(p: &Path) -> Option<(Arc<dyn Backend>, String)> {
     let rest = p.strip_prefix(VROOT).ok()?;
     let mut it = rest.components();
     let node = it.next()?.as_os_str().to_string_lossy().to_string();
     let attr = it.next().map(|c| c.as_os_str().to_string_lossy().to_string()).unwrap_or_default();
-    let dev = DEVS.lock().iter().find(|d| d.node == node && d.is_alive()).cloned()?;
+    let dev = DEVS.lock().iter().find(|d| d.node() == node && d.is_alive()).cloned()?;
     Some((dev, attr))
 }
 
@@ -814,8 +948,7 @@ pub fn read(p: impl AsRef<Path>) -> io::Result<String> {
     if !p.starts_with(VROOT) {
         return fs::read_to_string(p);
     }
-    let (d, attr) = route(p).ok_or_else(gone)?;
-    d.read_attr(&attr)
+    String::from_utf8(read_bytes(p)?).map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
 pub fn read_bytes(p: impl AsRef<Path>) -> io::Result<Vec<u8>> {
@@ -823,7 +956,8 @@ pub fn read_bytes(p: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     if !p.starts_with(VROOT) {
         return fs::read(p);
     }
-    read(p).map(String::into_bytes)
+    let (d, attr) = route(p).ok_or_else(gone)?;
+    d.read_attr(&attr)
 }
 
 /// fs::write (to an existing attribute), routed the same way.
@@ -850,55 +984,70 @@ pub fn exists(p: impl AsRef<Path>) -> bool {
 
 // ---------------------------------------------------------------- standalone CLI
 
-/// `razerctl --hid [attr [value]]`: drive the headset over hidraw without the GUI.
-/// No arguments prints every readable attribute.
+/// `razerctl --hid [attr [value]]`: drive the hidraw devices without the GUI. No arguments prints every readable
+/// attribute of each; an attribute goes to the first device that has it and answers. dpi_stages shows and takes
+/// "<active> <x> <y> ..", dpi "<x> <y>".
 pub fn cli(args: &[String]) -> i32 {
     let devs = refresh();
-    let Some(d) = devs.first().cloned() else {
-        eprintln!("No BlackShark V3 Pro on hidraw without razerkraken (is the driver still bound? check /dev/hidraw* permissions)");
+    if devs.is_empty() {
+        eprintln!("No supported Razer device on hidraw without its OpenRazer driver (driver still bound? check /dev/hidraw* permissions)");
         return 1;
-    };
-    // let the probe handshake + cache prime finish (~1.5 s + 13 x 120 ms)
-    let settle = Duration::from_millis(3600);
-    thread::sleep(settle.saturating_sub(d.started.elapsed()));
-    let path = PathBuf::from(d.path());
-    match args {
-        [] => {
-            println!("/dev/{} (1532:{}, {})", d.node, d.pid, d.conn());
-            for a in d.attrs() {
-                if a == "mic_eq" {
-                    continue;
-                }
-                match read(path.join(a)) {
-                    Ok(v) => println!("{a:26} {}", v.trim()),
-                    Err(e) => println!("{a:26} <{e}>"),
-                }
-            }
-            0
-        }
-        [attr] => match read(path.join(attr)) {
-            Ok(v) => {
-                println!("{}", v.trim());
-                0
-            }
-            Err(e) => {
-                eprintln!("{attr}: {e}");
-                1
-            }
-        },
-        [attr, value @ ..] => match write(path.join(attr), value.join(" ")) {
-            Ok(()) => {
-                if let Ok(v) = read(path.join(attr)) {
-                    println!("{attr} = {}", v.trim());
-                }
-                0
-            }
-            Err(e) => {
-                eprintln!("{attr}: {e}");
-                1
-            }
-        },
     }
+    if devs.iter().any(|d| d.kind() == "headset") {
+        thread::sleep(Duration::from_millis(4500)); // the headset's handshake + cache prime
+    }
+    let show = |attr: &str, v: Vec<u8>| -> String {
+        if attr == "dpi_stages" && !v.is_empty() {
+            let n = v[1..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]]).to_string());
+            return std::iter::once(v[0].to_string()).chain(n).collect::<Vec<_>>().join(" ");
+        }
+        String::from_utf8_lossy(&v).trim().to_string()
+    };
+    let Some(attr) = args.first() else {
+        for d in &devs {
+            println!("{} (/dev/{}, 1532:{}, {})", d.name(), d.node(), d.pid(), d.conn());
+            for a in d.attrs() {
+                match d.read_attr(a) {
+                    Ok(v) => println!("  {a:26} {}", show(a, v)),
+                    Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {} // write-only
+                    Err(e) => println!("  {a:26} <{e}>"),
+                }
+            }
+        }
+        return 0;
+    };
+    let raw: Option<Vec<u8>> = match (attr.as_str(), &args[1..]) {
+        (_, []) => None,
+        ("dpi" | "dpi_stages", vals) => {
+            let Ok(n) = vals.iter().flat_map(|v| v.split_whitespace()).map(|v| v.parse::<u16>()).collect::<Result<Vec<_>, _>>() else {
+                eprintln!("{attr}: numbers expected");
+                return 1;
+            };
+            let skip = usize::from(attr == "dpi_stages"); // leading active stage: one byte
+            Some(n.iter().take(skip).map(|v| *v as u8).chain(n.iter().skip(skip).flat_map(|v| v.to_be_bytes())).collect())
+        }
+        (_, vals) => Some(vals.join(" ").into_bytes()),
+    };
+    let mut err = io::Error::from(io::ErrorKind::NotFound);
+    for d in devs.iter().filter(|d| d.attrs().contains(&attr.as_str())) {
+        if let Some(r) = &raw {
+            if let Err(e) = d.write_attr(attr, r) {
+                err = e;
+                continue;
+            }
+        }
+        match d.read_attr(attr) {
+            Ok(v) => println!("{}", show(attr, v)),
+            Err(e) if raw.is_none() => {
+                err = e;
+                continue;
+            }
+            Err(_) => {}
+        }
+        return 0;
+    }
+    eprintln!("{attr}: {err}");
+    1
 }
 
 #[cfg(test)]
@@ -950,6 +1099,32 @@ mod tests {
     }
 
     #[test]
+    fn plain_v3() {
+        // byte for byte the driver's razer_blackshark_build_eq_cmds
+        let f = v3_eq_frames(4, &[1, 1, -1, 0, 2, 0, 4, 4, 4, -3], 0x00);
+        assert_eq!((f[0][6], f[0][9], f[0][10], f[0][12], f[0][13]), (5, 0, 0xe1, 1, 1));
+        assert_eq!((f[1][6], f[1][10]), (0x0f, 0x95));
+        assert_eq!(&f[1][12..24], &[0x0b, 4, 1, 1, 0x81, 0, 2, 0, 4, 4, 4, 0x83]);
+        assert_eq!((f[2][6], f[2][10]), (0x0a, 0xe0));
+        assert_eq!(&f[2][12..19], &[6, 4, 4, 1, 1, 0x0a, 0]);
+        assert_eq!(f[3][13], 2);
+        assert_eq!((f[4][6], f[4][10]), (0x0f, 0xeb));
+        assert_eq!(&f[4][12..18], &[0x0b, 4, 0, 0, 1, 1]);
+        assert!(f.iter().all(xor_ok));
+        // 0x65 is the balance on a V3, prompts on a Pro; 0x66 the other way round
+        let mut d = [0u8; LEN];
+        (d[10], d[11], d[12], d[13]) = (0x65, 1, 1, 12);
+        let (mut v3, mut pro) = (Cache::default(), Cache::default());
+        absorb(&mut v3, &d, false);
+        absorb(&mut pro, &d, true);
+        assert_eq!((v3.game_chat, pro.game_chat), (12, -1));
+        (d[10], d[13]) = (0x66, 1);
+        absorb(&mut v3, &d, false);
+        absorb(&mut pro, &d, true);
+        assert_eq!((v3.prompts, pro.prompts), (1, -1));
+    }
+
+    #[test]
     fn cache_absorbs_pushes() {
         let mut c = Cache::default();
         let mut d = [0u8; LEN];
@@ -958,33 +1133,33 @@ mod tests {
         d[12] = 1;
         d[10] = 0x5f;
         d[13] = 1;
-        absorb(&mut c, &d);
+        absorb(&mut c, &d, true);
         assert_eq!(c.ull, 1);
         d[10] = 0x12;
         d[12] = 2;
         d[13] = 0x50;
         d[14] = 3;
-        absorb(&mut c, &d);
+        absorb(&mut c, &d, true);
         assert_eq!((c.anc_mode, c.anc_level), (2, 3));
         // EQ meta reply for a non-active slot must not move the active preset
         d[10] = 0x60;
         d[12] = 6;
         d[13] = 2;
         d[16] = 0;
-        absorb(&mut c, &d);
+        absorb(&mut c, &d, true);
         assert_eq!(c.eq_profile, -1);
         d[16] = 1;
-        absorb(&mut c, &d);
+        absorb(&mut c, &d, true);
         assert_eq!(c.eq_profile, 2);
         // 0xff capability replies are ignored
         d[10] = 0x21;
         d[12] = 1;
         d[13] = 0xff;
-        absorb(&mut c, &d);
+        absorb(&mut c, &d, true);
         assert_eq!(c.battery_pct, -1);
         d[10] = 0x20;
         d[13] = 1;
-        assert!(matches!(absorb(&mut c, &d), Some(Event::LinkUp)));
+        assert!(matches!(absorb(&mut c, &d, true), Some(Event::LinkUp)));
     }
 
     /// Real replies captured from the headset over hidraw on 2026-11-24.
@@ -998,20 +1173,20 @@ mod tests {
             d
         }
         let mut c = Cache::default();
-        absorb(&mut c, &frame(&[0x5c, 0x01, 0x01, 0x0a])); // game/chat 10
-        absorb(&mut c, &frame(&[0x65, 0x01, 0x02, 0x00, 0x01])); // prompts on
-        absorb(&mut c, &frame(&[0x1e, 0x01, 0x01, 0x01])); // THX on
+        absorb(&mut c, &frame(&[0x5c, 0x01, 0x01, 0x0a]), true); // game/chat 10
+        absorb(&mut c, &frame(&[0x65, 0x01, 0x02, 0x00, 0x01]), true); // prompts on
+        absorb(&mut c, &frame(&[0x1e, 0x01, 0x01, 0x01]), true); // THX on
         assert_eq!((c.game_chat, c.prompts, c.thx), (10, 1, 1));
         // the SET echoes and the old 0x66 getter always say 0: they must not clobber the cache
-        absorb(&mut c, &frame(&[0x9e, 0x01, 0x01, 0x00]));
-        absorb(&mut c, &frame(&[0x66, 0x01, 0x01, 0x00]));
-        absorb(&mut c, &frame(&[0xe5, 0x01, 0x01, 0x00]));
+        absorb(&mut c, &frame(&[0x9e, 0x01, 0x01, 0x00]), true);
+        absorb(&mut c, &frame(&[0x66, 0x01, 0x01, 0x00]), true);
+        absorb(&mut c, &frame(&[0xe5, 0x01, 0x01, 0x00]), true);
         assert_eq!((c.game_chat, c.prompts, c.thx), (10, 1, 1));
-        absorb(&mut c, &frame(&[0x65, 0x01, 0x02, 0x00, 0x00]));
-        absorb(&mut c, &frame(&[0x1e, 0x01, 0x01, 0x00]));
+        absorb(&mut c, &frame(&[0x65, 0x01, 0x02, 0x00, 0x00]), true);
+        absorb(&mut c, &frame(&[0x1e, 0x01, 0x01, 0x00]), true);
         assert_eq!((c.prompts, c.thx), (0, 0));
         // firmware: the dir=0x80 GET 0x02 answers cnt=8 (captured 2026-11-24)
-        absorb(&mut c, &frame(&[0x02, 0x01, 0x08, 0x01, 0x03, 0x03, 0x00, 0x01, 0x03, 0x03, 0x00]));
+        absorb(&mut c, &frame(&[0x02, 0x01, 0x08, 0x01, 0x03, 0x03, 0x00, 0x01, 0x03, 0x03, 0x00]), true);
         assert_eq!(c.fw, Some([1, 3, 3]));
     }
 }

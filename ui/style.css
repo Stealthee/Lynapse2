@@ -172,3 +172,12 @@ input[type=number]::-webkit-inner-spin-button { opacity: .5; }
 
 /* a card section switched off with its header toggle */
 .locked { opacity: .42; filter: saturate(.6); pointer-events: none; }
+
+/* audio swap: speaker list */
+.swaprow { display: flex; gap: 16px; align-items: flex-start; padding: 12px 0; border-top: 1px solid #262626; }
+.swaprow .check { padding-top: 3px; }
+.swaprow .slider { margin-top: 4px; }
+.swapname { background: none; border: 1px solid transparent; color: #eee; font: inherit; font-size: 17px; padding: 2px 4px; margin-left: -5px; width: 100%; outline: none; text-overflow: ellipsis; }
+.swapname:hover { border-color: #444; }
+.swapname:focus { border-color: var(--green); background: #111; }
+.swaphint { border: 1px solid var(--orange); padding: 14px 16px; margin-bottom: 14px; }

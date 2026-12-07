@@ -185,7 +185,7 @@ fn apply_game() {
         if rate == 0 {
             return;
         }
-        let cur = fs::read_to_string(&p).map(|s| s.trim().to_string()).unwrap_or_default();
+        let cur = crate::bshid::read(&p).map(|s| s.trim().to_string()).unwrap_or_default();
         {
             let mut st = ST.lock();
             if st.saved.is_none() && !cur.is_empty() {
@@ -193,7 +193,7 @@ fn apply_game() {
             }
         }
         if cur != rate.to_string() {
-            let _ = fs::write(&p, rate.to_string());
+            let _ = crate::bshid::write(&p, rate.to_string());
         }
     });
 }
@@ -202,7 +202,7 @@ fn restore() {
     let Some(prev) = ST.lock().saved.take() else { return };
     std::thread::spawn(move || {
         if let Some(dir) = MOUSE.get().and_then(|f| f()) {
-            let _ = fs::write(PathBuf::from(dir).join("poll_rate"), prev);
+            let _ = crate::bshid::write(PathBuf::from(dir).join("poll_rate"), prev);
         }
     });
 }

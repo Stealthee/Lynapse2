@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lynapse 2.1 installer (per user, no root needed except for installing missing system packages).
+# Lynapse 2.2 installer (per user, no root needed except for installing missing system packages).
 #
 #   ./install.sh --spatial       app + Spatial Audio (virtual surround filter + free KEMAR HRIR)   = install-with-spatial.sh
 #   ./install.sh --no-spatial    app only                                                          = install-without-spatial.sh
@@ -81,7 +81,7 @@ if ! ls -d /sys/bus/hid/drivers/razer* >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------- 3. build
-say "Building Lynapse 2.1 (first build takes a few minutes)"
+say "Building Lynapse 2.2 (first build takes a few minutes)"
 ( cd src-tauri && cargo build --release )
 
 # ---------------------------------------------------------------- 4. install the app
@@ -96,7 +96,7 @@ install -m755 src-tauri/target/release/razerctl "$BIN/razerctl.new" && mv "$BIN/
 install -Dm644 src-tauri/icons/icon.png "$HOME/.local/share/icons/hicolor/256x256/apps/razerctl.png"
 DESK="[Desktop Entry]
 Type=Application
-Name=Lynapse 2.1
+Name=Lynapse 2.2
 Comment=Razer device settings for Linux (Synapse-style)
 Exec=$BIN/razerctl
 Icon=razerctl
@@ -106,7 +106,7 @@ install -Dm644 /dev/stdin "$HOME/.local/share/applications/razerctl.desktop" <<<
 if [[ $AUTOSTART == 1 ]]; then
     install -Dm644 /dev/stdin "$HOME/.config/autostart/razerctl.desktop" <<< "[Desktop Entry]
 Type=Application
-Name=Lynapse 2.1
+Name=Lynapse 2.2
 Exec=$BIN/razerctl --hidden
 Icon=razerctl
 X-GNOME-Autostart-enabled=true
@@ -118,14 +118,14 @@ mkdir -p "$HOME/.config/razerctl"
 printf '{\n  "src": "%s",\n  "commit": "%s"\n}\n' "$ROOT" "$COMMIT" > "$HOME/.config/razerctl/install.json"
 command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 
-# BlackShark V3 Pro without the OpenRazer driver (e.g. a kernel that only loads signed modules): Lynapse talks to
-# the headset over /dev/hidraw, which needs this rule for your user. Only asks for sudo when it is missing or changed.
+# BlackShark V3 / V3 Pro and Viper V3 Pro without the OpenRazer driver (e.g. a kernel that only loads signed modules): Lynapse talks to
+# them over /dev/hidraw, which needs this rule for your user. Only asks for sudo when it is missing or changed.
 RULE=packaging/70-blackshark-v3pro-hidraw.rules
 if ! cmp -s "$RULE" "/etc/udev/rules.d/$(basename "$RULE")"; then
-    say "Installing the BlackShark V3 Pro udev rule (asks for your password)"
+    say "Installing the Razer headset/mouse udev rule (asks for your password)"
     if sudo install -m644 "$RULE" /etc/udev/rules.d/ && sudo udevadm control --reload &&
         sudo udevadm trigger --subsystem-match=hidraw; then :; else
-        warn "Couldn't install $RULE; without OpenRazer the BlackShark V3 Pro won't be controllable."
+        warn "Couldn't install $RULE; without OpenRazer the BlackShark V3 / V3 Pro and Viper V3 Pro won't be controllable."
     fi
 fi
 
@@ -157,11 +157,11 @@ if [[ $RESTART_PW == 1 ]]; then
 fi
 
 # ---------------------------------------------------------------- 6. start
-say "Starting Lynapse 2.1"
+say "Starting Lynapse 2.2"
 ( setsid "$BIN/razerctl" >/dev/null 2>&1 & )
 cat <<EOF
 
-Done. Lynapse 2.1 is in your app menu and system tray$([[ $AUTOSTART == 1 ]] && echo ", and starts at login").
+Done. Lynapse 2.2 is in your app menu and system tray$([[ $AUTOSTART == 1 ]] && echo ", and starts at login").
   Spatial Audio: $([[ $SPATIAL == 1 ]] && echo "installed (switch it on in the headset's SOUND tab)" || { [[ -f "$PWCONF" ]] && echo "kept your existing filter" || echo "not installed (re-run ./install-with-spatial.sh to add it)"; })
   Audio / Mic Enhancement: built in (headset ENHANCEMENT and MIC tabs; the first switch-on restarts PipeWire once)
   Update later: ./update.sh   (Lynapse also tells you when a new version is out)

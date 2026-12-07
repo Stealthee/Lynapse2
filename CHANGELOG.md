@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.2.0 (2026-12-07)
+
+### New
+- **Audio Swap** (BlackShark V3 Pro and V3, new tab after Power). Turn the headset off and your sound moves to your
+  speakers or monitors; turn it on and it comes back. It is off until you switch it on.
+  - Pick any speakers and monitors, or all of them at once. Each has its own volume, a test chime and a name you can
+    change.
+  - **Volume** and **Boost** sliders for quiet monitor speakers. Your headset volume is separate.
+  - Pick a microphone to use while the headset is off.
+  - **Automatic** follows the headset; **Headset** and **Speakers** keep sound in one place.
+  - **Rescan** finds devices you just plugged in. If your graphics card only offers one monitor at a time,
+    **Show all monitors** lists the rest (with an undo).
+- **Viper V3 Pro works without the OpenRazer driver** (cable and dongle), for example on CachyOS's EAC kernel:
+  battery, charging, DPI and stages, polling rate, sleep timer, low power mode and dongle light.
+- **BlackShark V3 works without the OpenRazer driver** too, battery included. **Not yet tested on a real V3**: please
+  [open an issue](https://github.com/Stealthee/Lynapse2/issues) to say whether it works.
+
+With the driver loaded, Lynapse keeps using it. `./update.sh` asks for your password once, to give Lynapse access to
+these devices.
+
+### Fixed
+- Blank Lynapse window on some Nvidia systems.
+
 ## 2.1.1 (2026-11-24)
 
 ### New

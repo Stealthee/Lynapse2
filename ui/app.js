@@ -49,6 +49,7 @@ async function audioGet(kind) {
   watched['audio:' + kind] = v; return v;
 }
 async function readWatched(key) {
+  if (key === 'swap') return invoke('swap_state').catch(() => watched[key]);
   if (key.startsWith('audio:')) return invoke('audio_get', { kind: key.slice(6), needle: audioNeedle() }).catch(() => null);
   return rd(key).catch(() => watched[key]);
 }
@@ -88,6 +89,10 @@ const NA = 'na';
 // Hover text for the ? circles, keyed by card title.
 const TIPS = {
   'Active Noise Cancellation': 'Uses the headset mics to cancel outside noise. Higher levels cancel more. Ambient mode lets outside sound in instead, so you can hear people around you.',
+  'Audio Swap': 'When you turn the headset off, PC sound moves to the speakers you pick here and your mic to another one. Turn it back on and everything returns, including Spatial Audio. The headset is checked every few seconds.',
+  'Swap Microphone': 'The mic your PC uses while the headset is off. Apps that were using the headset mic move to it too.',
+  'Speakers & Monitors': 'Tick one or more: they all play together. The slider under each one is its own volume, the play button tells you which one it is, and you can click a name to rename it.',
+  'Output': 'For all ticked speakers together. Volume is the same as your keyboard volume keys while swapped. Boost makes quiet speakers louder, with a limiter that stops loud parts from crackling. The headset is never boosted.',
   'Audio Enhancement': 'Extra processing on what you hear, on top of the EQ. Rebuilt from measurements of Synapse\'s audio processing. One mode at a time, like Synapse. While on, game audio goes through "BlackShark V3 Pro Game (Enhanced)".',
   'Audio Prompts': 'The voice/beep the headset plays when you turn it on, change modes or the battery is low.',
   'Dongle Indicator LED': 'The light on the mouse\'s HyperPolling dongle. Lynapse remembers your choice and sends it again whenever the dongle reconnects, because the dongle can\'t report what it is set to.',
@@ -362,7 +367,7 @@ const SUBTABS = {
   home: ['DASHBOARD'],
   macro: ['MY MACROS', 'KEY BINDS'],
   mouse: ['CUSTOMIZE', 'PERFORMANCE', 'POWER', 'CALIBRATION', 'ADVANCED'],
-  headset: ['SOUND', 'ENHANCEMENT', 'MIC', 'POWER', 'DEMO'],
+  headset: ['SOUND', 'ENHANCEMENT', 'MIC', 'POWER', 'AUDIO SWAP', 'DEMO'],
   keyboard: ['CUSTOMIZE', 'LIGHTING', 'PERFORMANCE'],
   accessory: ['CUSTOMIZE'],
 };
@@ -371,7 +376,7 @@ const kindOf = tab => tab === 'home' || tab === 'macro' ? tab : (devices.find(d 
 const icon = kind => kind === 'mouse' ? ART.mouseIcon : kind === 'headset' ? ART.headsetIcon : ART.kbdIcon;
 
 function renderTabs() {
-  const t = [`<div class="tab ${view.tab === 'home' ? 'active' : ''}" data-tab="home"><span class="ic round">${ART.homeIcon}</span>Lynapse 2.1</div>`,
+  const t = [`<div class="tab ${view.tab === 'home' ? 'active' : ''}" data-tab="home"><span class="ic round">${ART.homeIcon}</span>Lynapse 2.2</div>`,
   `<div class="tab ${view.tab === 'macro' ? 'active' : ''}" data-tab="macro"><span class="ic round">M</span>Macro</div>`];
   for (const d of devices) t.push(`<div class="tab ${view.tab === d.id ? 'active' : ''} ${d.active ? '' : 'offline'}" data-tab="${esc(d.id)}"><span class="ic">${icon(d.kind)}</span>${esc(d.name.replace(/^Razer /, ''))}</div>`);
   $('#tabs').innerHTML = t.join('');
@@ -387,7 +392,7 @@ function go(tab, sub) {
 function subtabsOf(tab) {
   const d = devices.find(x => x.id === tab);
   if (d && !d.focused) return ['GENERAL'];
-  if (d?.kind === 'headset' && isBlackSharkV3(d)) return ['SOUND', 'MIC', 'POWER'];
+  if (d?.kind === 'headset' && isBlackSharkV3(d)) return ['SOUND', 'MIC', 'POWER', 'AUDIO SWAP'];
   return SUBTABS[kindOf(tab)];
 }
 function curSub() { const t = subtabsOf(view.tab), s = view.sub[view.tab]; return t.includes(s) ? s : t[0]; }
@@ -397,7 +402,7 @@ async function render() {
   if (view.tab !== 'home' && view.tab !== 'macro' && !dev()) view.tab = 'home';
   const kind = kindOf(view.tab), sub = curSub(), d = dev();
   renderTabs();
-  $('#title').textContent = view.tab === 'home' ? 'LYNAPSE 2.1' : view.tab === 'macro' ? 'MACRO' : d.name;
+  $('#title').textContent = view.tab === 'home' ? 'LYNAPSE 2.2' : view.tab === 'macro' ? 'MACRO' : d.name;
   $('#subtabs').innerHTML = subtabsOf(view.tab).map(s => `<div class="pill ${s === sub ? 'active' : ''} ${d && !d.focused ? '' : SUB_NA[kind]?.includes(s) ? NA : ''}" data-s="${s}">${s}</div>`).join('');
   $('#subtabs').querySelectorAll('[data-s]').forEach(el => el.onclick = () => go(view.tab, el.dataset.s));
   if (d) {
@@ -569,7 +574,7 @@ PAGES.home['DASHBOARD'] = async () => {
     wnHtml = `<div class="label" style="font-size:17px;margin-bottom:12px">What's New</div>
       <div class="card" style="margin-bottom:24px;line-height:1.5;font-size:15px;color:#bbb">${items}</div>`;
   }
-  return `<div class="banner"><h1>LYNAPSE 2.1</h1><div style="font-size:20px;color:#ddd">Device settings for Linux. Tabs appear as devices connect.</div>${ver ? `<div class="muted" style="font-size:14px;margin-top:8px">Version ${esc(ver)}</div>` : ''}</div>
+  return `<div class="banner"><h1>LYNAPSE 2.2</h1><div style="font-size:20px;color:#ddd">Device settings for Linux. Tabs appear as devices connect.</div>${ver ? `<div class="muted" style="font-size:14px;margin-top:8px">Version ${esc(ver)}</div>` : ''}</div>
     <div class="label" style="font-size:17px;margin-bottom:16px">▾ Devices</div>
     <div class="devcards">${cards || '<div class="muted">No supported devices found.</div>'}</div>
     <div style="margin-top:28px">${wnHtml}</div>`;
@@ -1343,6 +1348,70 @@ PAGES.headset['POWER'] = async d => {
   </div>`;
 };
 
+// Audio Swap (audioswap.rs): headset off = sound on the picked speakers + another mic; headset on = everything back.
+PAGES.headset['AUDIO SWAP'] = async () => {
+  const st = await invoke('swap_get'); watched['swap'] = await invoke('swap_state');
+  const c = st.cfg, sp = st.speakers;
+  const set = async (patch, redraw) => {
+    lastWrite = Date.now();
+    try { await invoke('swap_set', { patch }); Object.assign(c, patch); if (redraw) render(); }
+    catch (e) { toast(e); render(); }
+  };
+  const on = () => sp.filter(x => x.on).map(x => x.name);
+  const pick = names => names.length || !c.enabled ? set({ speakers: names }, true) : (toast('Keep at least one speaker ticked, or switch Audio Swap off.'), render());
+  // Rescan: say what was plugged in or removed since this page was drawn
+  const rescan = async el => {
+    el.textContent = 'Scanning…'; lastWrite = Date.now();
+    await invoke('swap_rescan').catch(() => {});
+    await new Promise(r => setTimeout(r, 900));
+    const now = await invoke('swap_get').catch(e => (toast(e), null));
+    if (!now) return render();
+    const devs = o => [...o.speakers.filter(x => x.present).map(x => ({ n: x.name, l: x.label })), ...o.mics.filter(m => !m.label.endsWith('(not connected)')).map(m => ({ n: m.name, l: m.label + ' (mic)' }))];
+    const a = devs(st), b = devs(now);
+    const add = b.filter(x => !a.some(y => y.n === x.n)).map(x => x.l), gone = a.filter(x => !b.some(y => y.n === x.n)).map(x => x.l);
+    await render();
+    toast([add.length && 'New: ' + add.join(', '), gone.length && 'Removed: ' + gone.join(', ')].filter(Boolean).join('  ·  ')
+      || (now.hidden.length ? 'More monitors can play sound: see Speakers & Monitors.' : `No new devices. ${now.speakers.filter(x => x.present).length} speakers and ${now.mics.length} mics found.`), true);
+  };
+  const monitors = async on => { try { await invoke('swap_monitors', { on }); } catch (e) { toast(e); } render(); };
+  const all = sp.filter(x => x.present && x.plugged), allOn = all.length && all.every(x => x.on);
+  const mons = all.filter(x => x.kind === 'Monitor');
+  const where = on().map(n => sp.find(x => x.name === n).label).join(', ') || 'no speakers picked';
+  const status = st.error ? `<span style="color:var(--red)">${esc(st.error)}</span>`
+    : !c.enabled ? 'Audio Swap is off.'
+    : `Headset: <b>${{ on: 'on', off: 'off', unknown: 'no answer yet' }[st.headset]}</b> &nbsp;·&nbsp; Sound is on <b style="color:var(--green)">${st.away ? esc(where) : 'the headset'}</b>`;
+  const flat = (label, fn, off) => `<button class="flatbtn ${off ? 'locked' : ''}" id="${bind(el => el.onclick = fn)}">${label}</button>`;
+  const row = x => `<div class="swaprow ${x.present ? '' : 'locked'}">
+      ${check('', x.on, v => pick(v ? [...on(), x.name] : on().filter(n => n !== x.name)))}
+      <div style="flex:1;min-width:0"><input class="swapname" spellcheck="false" maxlength="40" value="${esc(x.label)}" id="${bind(el => {
+        el.onkeydown = e => { if (e.key === 'Enter') el.blur(); };
+        el.onchange = () => set({ names: { ...c.names, [x.name]: el.value.trim() === x.model ? '' : el.value.trim() } }, true);
+      })}"><div class="muted" style="font-size:13px">${esc(x.kind)}${x.present && !x.plugged ? ' · nothing plugged in' : ''}${x.label !== x.model && x.present ? ' · ' + esc(x.model) : ''}</div>
+      ${x.on && x.present ? slider({ min: 0, max: 100, val: x.volume, nobubble: true, delay: 80, onInput: v => (lastWrite = Date.now(), invoke('swap_speaker_volume', { name: x.name, value: v }).catch(toast)) }) : ''}</div>
+      <button class="iconbtn" data-tip="Which one is this? Plays a chime" id="${bind(el => el.onclick = () => invoke('swap_test', { name: x.name }).catch(toast))}">▶</button></div>`;
+  // the ids of everything below the main switch, so switching off can grey them out
+  const lock = c.enabled ? '' : 'locked';
+  return `<div class="grid2"><div class="col">
+    ${card('Audio Swap', `<p>Turn your headset off and sound moves to your speakers. Turn it on and it comes back.</p><p>${status}</p>
+      <div class="${lock}">${seg([{ v: 'auto', label: 'Automatic' }, { v: 'headset', label: 'Headset' }, { v: 'speakers', label: 'Speakers' }], c.mode, v => set({ mode: v }))}</div>
+      ${c.enabled && st.headset === 'unknown' ? naNote('Lynapse can\'t tell whether the headset is on, so Automatic won\'t switch. If this stays, run ./install.sh again (it adds the permission Lynapse needs), or use the Headset and Speakers buttons.') : ''}
+      ${naNote('Automatic follows the headset. The other two keep sound in one place until you change it.')}`,
+    { toggle: toggle(c.enabled, v => set({ enabled: v }, true)) })}
+    ${card('Output', `<div class="${lock}"><div class="label">Volume</div>${slider({ min: 0, max: 100, val: c.volume, ends: ['0', '100'], delay: 60, onInput: v => set({ volume: v }) })}
+      <div class="label">Boost</div>${slider({ min: 0, max: 100, val: c.boost, ends: ['NONE', 'MAX'], delay: 60, fmt: v => v ? '+' + v + '%' : 'Off', onInput: v => set({ boost: v }) })}</div>
+      ${naNote('Applies to every ticked speaker. Your headset volume is separate.')}`)}
+    ${card('Swap Microphone', radios([{ v: '', t: 'Don\'t change the mic' }, ...st.mics.map(m => ({ v: esc(m.name), t: esc(m.label) }))], esc(c.mic), v => set({ mic: v })) +
+      naNote('This mic goes live when the headset turns off, even if the headset mic was muted.'))}
+  </div><div class="col">
+    ${card('Speakers & Monitors', `<div style="display:flex;gap:12px;margin-bottom:14px;flex-wrap:wrap">
+      ${flat(allOn ? 'Clear all' : 'Select all', () => pick(allOn ? [] : all.map(x => x.name)))}
+      ${mons.length ? flat('All monitors', () => pick(mons.map(x => x.name))) : ''}
+      <button class="flatbtn" style="margin-left:auto" data-tip="Look again for speakers, monitors and mics" id="${bind(el => el.onclick = () => rescan(el))}">⟳ Rescan</button></div>
+      ${st.hidden.length ? `<div class="swaphint"><p>Your graphics card can play sound on <b>${st.hidden.map(esc).join(', ')}</b>, but is set to one monitor at a time. Showing them all switches it to its Pro Audio profile; monitor sound may cut out for a second.</p>${flat('Show all monitors', () => monitors(true))}</div>` : ''}
+      ${sp.map(row).join('') || '<p class="muted">No other speakers found.</p>'}${Object.keys(c.cards || {}).length ? `<div style="margin-top:18px">${flat('Undo Show all monitors', () => monitors(false))}</div>` : ''}`)}
+  </div></div>`;
+};
+
 // Demo: original 7.1 clip (tools/make_demo.py). Stereo plays to the headset; THX moves the
 // same stream live into a surround engine so you can A/B while it plays.
 const DEMO_ORDER = [['Front Left', -30], ['Front Center', 0], ['Front Right', 30], ['Side Right', 90], ['Rear Right', 145], ['Rear Left', -145], ['Side Left', -90]];
@@ -1502,13 +1571,13 @@ async function openSettings() {
   const osdOpts = [['tray', 'Near the tray (KDE notification)'], ...screens.map(s => [s.name, `Screen ${s.id}: ${s.name} ${where(s.geometry)}`]), ['off', 'Off']];
   binders = [];
   $('#modal').innerHTML = `<div class="card">${'<h3>Settings</h3>'}
-    <div class="row">Start Lynapse 2.1 at login (minimised to tray) ${toggle(auto, on => invoke('autostart_set', { on }).catch(toast))}</div>
+    <div class="row">Start Lynapse 2.2 at login (minimised to tray) ${toggle(auto, on => invoke('autostart_set', { on }).catch(toast))}</div>
     <div class="row">Scroll-wheel pop-up <select id="${bind(el => el.onchange = () => { osdPick = el.value; invoke('osd_preview', { screen: el.value }).catch(toast); })}">${osdOpts.map(([v, t]) => `<option value="${esc(v)}" ${v === osdScreen ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
     <p class="muted" style="font-size:13px;margin-top:-6px">Currently: <b style="color:#ddd">${esc((osdOpts.find(o => o[0] === osdScreen) || ['', osdScreen])[1])}</b>. Picking another shows a sample there; Save &amp; Close keeps it.</p>
     <div class="row">Check for updates ${toggle(upd ? upd.check : true, on => invoke('update_set_check', { on }).catch(toast))}</div>
     <div id="${bind(el => updBind(el))}" class="muted" style="font-size:13px;margin-top:-6px">${updHtml(upd)}</div>
     <div class="row ${NA}">Theme ${seg([{ v: 'd', label: 'Dark' }, { v: 'l', label: 'Light' }], 'd')}</div>
-    <p class="muted" style="font-size:13px">Closing the window keeps Lynapse 2.1 in the tray. Use the tray menu → Quit to exit.</p>
+    <p class="muted" style="font-size:13px">Closing the window keeps Lynapse 2.2 in the tray. Use the tray menu → Quit to exit.</p>
     <div style="text-align:right;display:flex;gap:12px;justify-content:flex-end">
       <span class="flatbtn" id="${bind(el => el.onclick = () => { invoke('osd_preview', { screen: null }); $('#modal').style.display = 'none'; })}">Cancel</span>
       <button class="greenbtn" id="${bind(el => el.onclick = async () => {
@@ -1572,13 +1641,13 @@ $('#help').onclick = async () => {
   let ver = '';
   try { ver = await window.__TAURI__.app.getVersion(); } catch (_) {}
   $('#modal').innerHTML = `<div class="card" style="max-width:520px">
-    <h3 style="margin-top:0">Lynapse 2.1${ver ? ` <span class="muted" style="font-size:14px">v${esc(ver)}</span>` : ''}</h3>
+    <h3 style="margin-top:0">Lynapse 2.2${ver ? ` <span class="muted" style="font-size:14px">v${esc(ver)}</span>` : ''}</h3>
     <p>Created by <b>ShenaniganJoe</b>.</p>
     <p>Built and tested with <b>BlackShark V3 Pro firmware 1.3.3</b> (and Viper V3 Pro firmware 1.14).
       Newer or older firmware may experience issues.</p>
     <p>Want another device supported? Email <b style="user-select:text">j71rivera@gmail.com</b> with interface screenshots (the device's pages in Synapse)
       and he'll see what he can do.</p>
-    <p>If you like Lynapse 2.1, feel free to donate to his Cash App: <b style="user-select:text">$j71rivera</b></p>
+    <p>If you like Lynapse 2.2, feel free to donate to his Cash App: <b style="user-select:text">$j71rivera</b></p>
     <p class="muted" style="font-size:13px">Not affiliated with Razer. Device control goes through the openrazer driver.</p>
     <div style="text-align:right"><button class="greenbtn" id="aboutok">OK</button></div></div>`;
   $('#modal').style.display = 'grid';

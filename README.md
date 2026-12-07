@@ -1,7 +1,7 @@
-# Lynapse 2.1
+# Lynapse 2.2
 
-**New in 2.1:** BlackShark V3 support, Spatial Audio from your own Synapse install, a new Demo page, and Audio/Mic
-Enhancement using Synapse's own settings. See the [changelog](CHANGELOG.md).
+**New in 2.2:** Audio Swap (sound moves to your speakers when the headset is off), and the Viper V3 Pro and BlackShark V3
+now work without the OpenRazer driver too. See the [changelog](CHANGELOG.md).
 
 **Razer device settings for Linux, laid out like Razer Synapse.** A small tray app (Rust + Tauri) that talks to your
 devices through the [openrazer](https://openrazer.github.io) kernel driver and to your audio through PipeWire.
@@ -44,12 +44,15 @@ See [Features](#features) for what each one gets. Have a device that isn't liste
   in-call audio mix
 - **Mic:** mic volume, Mic Enhancement (Volume Normalization, Vocal Clarity, Mic Noise Cancellation, Voice Gate),
   mic EQ presets + 10 bands (Default / Esports / Broadcast / Flat), sidetone, audio prompts
-- **Power:** sleep timer, dongle LED mode. **Demo:** a 7.1 test clip to hear Spatial Audio
+- **Power:** sleep timer, dongle LED mode
+- **Audio Swap:** moves sound and mic to your speakers, monitors and another mic while the headset is off
+- **Demo:** a 7.1 test clip to hear Spatial Audio
 - Tray quick settings, scroll-wheel pop-ups (game/chat balance, sidetone), per-game profiles (Spatial Audio + EQ while a game is focused)
 
 **Razer BlackShark V3**
 - 10-band headphone EQ, game/chat balance, mic EQ presets and bands, sidetone, audio prompts, and microphone/headphone volume
 - With the dongle: indicator LED and sleep timer
+- **Audio Swap**, as on the Pro (untested on the V3)
 - Pro-only ANC, Pro audio enhancement, and per-game profiles are not shown
 
 **Razer Viper V3 Pro (full support)**
@@ -101,7 +104,8 @@ Made on KDE Plasma (Wayland). The tray and window work elsewhere; the per-game f
      [Stealthee/openrazer-v3pro-custom-driver](https://github.com/Stealthee/openrazer-v3pro-custom-driver)
      (recommended). Without it, for example on a kernel that only loads signed modules such as CachyOS's EAC kernel,
      Lynapse controls the headset directly through `/dev/hidraw` with the same settings; the installer adds the udev
-     rule this needs.
+     rule this needs. The **BlackShark V3** and **Viper V3 Pro** work without their driver the same way (the V3 is
+     untested).
 2. **Lynapse:**
    ```sh
    git clone https://github.com/Stealthee/Lynapse2.git

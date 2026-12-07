@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Remove Lynapse 2.1. Your settings (~/.config/razerctl) are kept unless you pass --purge.
+# Remove Lynapse 2.2. Your settings (~/.config/razerctl) are kept unless you pass --purge.
 set -euo pipefail
 pkill -9 -x razerctl 2>/dev/null || true
 rm -f "$HOME/.local/bin/razerctl" "$HOME/.local/share/applications/razerctl.desktop" "$HOME/.config/autostart/razerctl.desktop" \
@@ -23,4 +23,4 @@ if [[ -f $R ]]; then
     echo "Removing $R (asks for your password)"
     sudo rm -f "$R" && sudo udevadm control --reload || echo "Couldn't remove $R; delete it by hand if you want."
 fi
-echo "Lynapse 2.1 removed."
+echo "Lynapse 2.2 removed."

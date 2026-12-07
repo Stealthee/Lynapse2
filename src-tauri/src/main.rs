@@ -12,7 +12,9 @@ mod osd;
 mod update;
 mod gameprof;
 mod enhance;
+mod audioswap;
 mod bshid;
+mod mousehid;
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::{
@@ -285,17 +287,17 @@ fn scan() -> Vec<Device> {
             dev.ifaces.push(Iface { path: p.to_string_lossy().to_string(), pid, conn, alive });
         }
     }
-    // BlackShark V3 Pro with no razerkraken bound (e.g. the EAC kernel): the hidraw backend stands in
+    // Devices with no OpenRazer driver bound (e.g. the EAC kernel): the hidraw backend stands in
     // for the driver under a virtual sysfs-style dir, so everything below treats it the same.
     for hd in bshid::refresh() {
         let p = PathBuf::from(hd.path());
         probe_async(&p);
         let alive = PROBES.lock().get(&hd.path()).map(|x| x.alive).unwrap_or(false);
-        let id = "headset:Razer BlackShark V3 Pro".to_string();
+        let id = format!("{}:{}", hd.kind(), hd.name());
         let dev = map.entry(id.clone()).or_insert_with(|| Device {
             id,
-            name: "Razer BlackShark V3 Pro".into(),
-            kind: "headset".into(),
+            name: hd.name().into(),
+            kind: hd.kind().into(),
             ifaces: vec![],
             active: None,
             conn: String::new(),
@@ -417,7 +419,7 @@ fn valid_target(state: &AppState, path: &str, attr: &str) -> Result<PathBuf, Str
     Ok(Path::new(path).join(attr))
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
@@ -509,8 +511,8 @@ struct Engine {
     label: String,
 }
 
-const THX_SINK: &str = "effect_input.razerctl-thx";
-const THX_SINK_OLD: &str = "effect_input.lynapse-thx";
+pub(crate) const THX_SINK: &str = "effect_input.razerctl-thx";
+pub(crate) const THX_SINK_OLD: &str = "effect_input.lynapse-thx";
 
 fn engines() -> Vec<Engine> {
     let mut v = vec![];
@@ -819,7 +821,7 @@ fn autostart_set(on: bool) -> Result<(), String> {
         fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
         fs::write(
             &f,
-            format!("[Desktop Entry]\nType=Application\nName=Lynapse 2.1\nExec={} --hidden\nIcon=razerctl\nX-GNOME-Autostart-enabled=true\n", exe.display()),
+            format!("[Desktop Entry]\nType=Application\nName=Lynapse 2.2\nExec={} --hidden\nIcon=razerctl\nX-GNOME-Autostart-enabled=true\n", exe.display()),
         )
         .map_err(|e| e.to_string())
     } else {
@@ -839,7 +841,7 @@ fn show_main(app: &AppHandle) {
 
 /// Hover text of the main tray icon: app name + battery of each connected device.
 fn tray_title(devs: &[Device]) -> String {
-    let mut s = format!("Lynapse 2.1 (v{})", env!("CARGO_PKG_VERSION"));
+    let mut s = format!("Lynapse 2.2 (v{})", env!("CARGO_PKG_VERSION"));
     for d in devs.iter().filter(|d| d.active.is_some()) {
         let name = d.name.trim_start_matches("Razer ");
         match d.battery {
@@ -879,13 +881,13 @@ fn build_menu(app: &AppHandle, devs: &[Device]) -> tauri::Result<Menu<tauri::Wry
     if let Some(r) = update::available() {
         menu.append(&MenuItem::with_id(app, "update", format!("⬆ Update available: v{} (copy update command)", r.version), true, None::<&str>)?)?;
     }
-    menu.append(&MenuItem::with_id(app, "show", "Open Lynapse 2.1", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "show", "Open Lynapse 2.2", true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?)?;
     Ok(menu)
 }
 
 fn main() {
-    // `razerctl --hid [attr [value]]`: BlackShark V3 Pro over hidraw, no GUI (see bshid.rs)
+    // `razerctl --hid [attr [value]]`: devices over hidraw, no GUI (see bshid.rs)
     let argv: Vec<String> = std::env::args().collect();
     if argv.get(1).map(String::as_str) == Some("--hid") {
         std::process::exit(bshid::cli(&argv[2..]));
@@ -893,6 +895,10 @@ fn main() {
     if let Ok(p) = std::env::var("RAZERCTL_BATICON") {
         battray::preview(&p);
         return;
+    }
+    // WebKitGTK's DMABUF renderer gives a blank window on some Nvidia setups. Before any thread starts.
+    if std::path::Path::new("/proc/driver/nvidia").exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
     let hidden = std::env::args().any(|a| a == "--hidden");
     let state = Arc::new(AppState::default());
@@ -911,14 +917,14 @@ fn main() {
         .manage(state.clone())
         .invoke_handler(tauri::generate_handler![
             devices, read_attr, read_attr_bytes, write_attr, write_attr_bytes,
-            audio_get, audio_set, open_settings, state_load, state_save, start_page, thx_engines, thx_ok, thx_route, demo_play, demo_move, demo_stop, demo_ext_info, demo_ext_play, demo_ext_mode, game_sink, lynapse_config, remap_get, remap_set, macro_play, macro_stop, calib_start, calib_read, calib_stop, smartpoll_get, smartpoll_set, battray_get, battray_set, autostart_get, autostart_set, osd::osd_screens, osd::osd_get, osd::osd_set, osd::osd_preview, osd::gc_lock_get, osd::gc_lock_set, update::update_status, update::update_set_check, update::update_check_now, update::update_copy, update::update_ignore, update::whats_new, gameprof::gp_list, gameprof::gp_save, enhance::enh_get, enhance::enh_set
+            audio_get, audio_set, open_settings, state_load, state_save, start_page, thx_engines, thx_ok, thx_route, demo_play, demo_move, demo_stop, demo_ext_info, demo_ext_play, demo_ext_mode, game_sink, lynapse_config, remap_get, remap_set, macro_play, macro_stop, calib_start, calib_read, calib_stop, smartpoll_get, smartpoll_set, battray_get, battray_set, autostart_get, autostart_set, osd::osd_screens, osd::osd_get, osd::osd_set, osd::osd_preview, osd::gc_lock_get, osd::gc_lock_set, update::update_status, update::update_set_check, update::update_check_now, update::update_copy, update::update_ignore, update::whats_new, gameprof::gp_list, gameprof::gp_save, enhance::enh_get, enhance::enh_set, audioswap::swap_get, audioswap::swap_state, audioswap::swap_set, audioswap::swap_speaker_volume, audioswap::swap_test, audioswap::swap_rescan, audioswap::swap_monitors
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
             let devs = state.devices.lock().clone();
             let tray = TrayIconBuilder::with_id("main")
                 .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
-                .tooltip(concat!("Lynapse 2.1 (v", env!("CARGO_PKG_VERSION"), ")"))
+                .tooltip(concat!("Lynapse 2.2 (v", env!("CARGO_PKG_VERSION"), ")"))
                 .title(tray_title(&devs))
                 .menu(&build_menu(&handle, &devs)?)
                 .show_menu_on_left_click(false)
@@ -974,6 +980,8 @@ fn main() {
                     st.devices.lock().iter().find(|d| d.kind == "headset" && d.focused && d.ifaces.iter().any(|i| BLACKSHARK_V3_PRO_PIDS.contains(&i.pid.as_str()))).map(|d| d.name.trim_start_matches("Razer ").replace(' ', "_"))
                 });
             }
+
+            audioswap::start();
 
             // Update notice: rebuild the tray menu when an update appears or gets ignored.
             {

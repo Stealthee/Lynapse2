@@ -707,7 +707,7 @@ fn char_key(c: char) -> Option<(u16, bool)> {
 
 /// Move the active DPI stage up/down/cycle via the driver's dpi_stages + dpi attributes.
 fn dpi_step(dir: &Path, op: &str) -> std::io::Result<()> {
-    let b = fs::read(dir.join("dpi_stages"))?;
+    let b = crate::bshid::read_bytes(dir.join("dpi_stages"))?;
     if b.len() < 5 {
         return Ok(());
     }
@@ -720,8 +720,8 @@ fn dpi_step(dir: &Path, op: &str) -> std::io::Result<()> {
     };
     let mut out = b.clone();
     out[0] = next as u8;
-    fs::write(dir.join("dpi_stages"), &out)?;
+    crate::bshid::write(dir.join("dpi_stages"), &out)?;
     let i = 1 + (next - 1) * 4;
-    fs::write(dir.join("dpi"), &b[i..i + 4])?;
+    crate::bshid::write(dir.join("dpi"), &b[i..i + 4])?;
     Ok(())
 }

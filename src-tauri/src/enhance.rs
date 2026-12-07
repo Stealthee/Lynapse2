@@ -336,6 +336,19 @@ fn pw_nodes() -> Vec<(u64, String)> {
 }
 fn node_id(name: &str) -> Option<u64> { pw_nodes().into_iter().find(|(_, n)| n == name).map(|(i, _)| i) }
 
+/// The dynamics plugin on disk (Audio Swap uses it too). Only written when missing: replacing it is ensure_loaded's job.
+pub(crate) fn ensure_so() -> Result<String, String> {
+    let so = so_path();
+    if !so.exists() {
+        fs::create_dir_all(so.parent().unwrap()).map_err(|e| e.to_string())?;
+        fs::write(&so, DYN_SO).map_err(|e| e.to_string())?;
+    }
+    Ok(so.to_string_lossy().to_string())
+}
+pub(crate) fn push_raw(names: &[&str], p: &[(&str, f64)]) -> Result<(), String> {
+    push(names, &p.iter().map(|(k, v)| (k.to_string(), *v)).collect::<Params>())
+}
+
 /// Push a control set to a running chain (both nodes of the filter; only the one carrying the controls takes it).
 fn push(names: &[&str], p: &Params) -> Result<(), String> {
     let body: Vec<String> = p.iter().map(|(k, v)| format!("\"{k}\" {}", fmt(*v))).collect();
@@ -350,7 +363,7 @@ fn push(names: &[&str], p: &Params) -> Result<(), String> {
     if any { Ok(()) } else { Err("enhancement filter is not loaded in PipeWire".into()) }
 }
 
-fn pactl_json(args: &[&str]) -> Value {
+pub(crate) fn pactl_json(args: &[&str]) -> Value {
     let out = Command::new("pactl").arg("-f").arg("json").args(args).output().map(|o| o.stdout).unwrap_or_default();
     serde_json::from_slice(&out).unwrap_or(Value::Null)
 }
