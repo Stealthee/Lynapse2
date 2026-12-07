@@ -7,7 +7,11 @@ now work without the OpenRazer driver too. See the [changelog](CHANGELOG.md).
 CachyOS's EAC kernel, and [open an issue](https://github.com/Stealthee/Lynapse2/issues) with how it went.
 
 **Razer device settings for Linux, laid out like Razer Synapse.** A small tray app (Rust + Tauri) that talks to your
-devices through the [openrazer](https://openrazer.github.io) kernel driver and to your audio through PipeWire.
+devices through the [openrazer](https://openrazer.github.io) kernel driver, or directly without it, and to your audio
+through PipeWire.
+
+**OpenRazer is optional** for the BlackShark V3 Pro, BlackShark V3 and Viper V3 Pro. The two headsets need the
+[right kernel and a USB quirk](#usb-quirk-for-the-blackshark-v3-and-v3-pro) either way.
 
 Built and tested with the **Razer BlackShark V3 Pro** (firmware 1.3.3), **Razer BlackShark V3**, and **Razer Viper V3 Pro** (firmware 1.14). *The regular V3's firmware version is not reported by the Linux driver.*
 Every other Razer mouse, headset or keyboard gets a basic page with whatever its driver supports.
@@ -19,9 +23,9 @@ Every other Razer mouse, headset or keyboard gets a basic page with whatever its
 
 | Device | Type | USB ID | Support | Tested firmware | Driver |
 |---|---|---|---|---|---|
-| **Razer BlackShark V3 Pro** | Wireless headset | `1532:0577` (dongle), `1532:0576` (cable) | Full | 1.3.3 | [Patched openrazer driver](https://github.com/Stealthee/openrazer-v3pro-custom-driver) |
-| **Razer BlackShark V3** | Wireless headset | `1532:057a` (dongle), `1532:0579` (cable) | Full (no Pro-only features) | not reported by the driver | [Patched openrazer driver](https://github.com/Stealthee/openrazer-v3pro-custom-driver) |
-| **Razer Viper V3 Pro** | Wireless mouse | `1532:00c1` (dongle), `1532:00c0` (cable) | Full | 1.14 | Stock [openrazer](https://openrazer.github.io) |
+| **Razer BlackShark V3 Pro** | Wireless headset | `1532:0577` (dongle), `1532:0576` (cable) | Full | 1.3.3 | [Patched openrazer driver](https://github.com/Stealthee/openrazer-v3pro-custom-driver), or none. [USB quirk](#usb-quirk-for-the-blackshark-v3-and-v3-pro) needed |
+| **Razer BlackShark V3** | Wireless headset | `1532:057a` (dongle), `1532:0579` (cable) | Full (no Pro-only features) | not reported by the driver | [Patched openrazer driver](https://github.com/Stealthee/openrazer-v3pro-custom-driver), or none. [USB quirk](#usb-quirk-for-the-blackshark-v3-and-v3-pro) needed |
+| **Razer Viper V3 Pro** | Wireless mouse | `1532:00c1` (dongle), `1532:00c0` (cable) | Full | 1.14 | Stock [openrazer](https://openrazer.github.io), or none |
 | Any other Razer device | Mouse / headset / keyboard | — | Basic | — | Stock openrazer |
 
 See [Features](#features) for what each one gets. Have a device that isn't listed? [Open an issue](https://github.com/Stealthee/Lynapse2/issues).
@@ -98,17 +102,20 @@ reflections and reverb of your Synapse room preset. Nothing from Razer is shippe
 
 ## Install
 
-Requirements: a Linux desktop with **PipeWire** (+ WirePlumber), and the **openrazer kernel driver** for your devices.
+Requirements: a Linux desktop with **PipeWire** (+ WirePlumber).
 Made on KDE Plasma (Wayland). The tray and window work elsewhere; the per-game features use KWin scripts.
 
-1. **openrazer driver** (not installed by the script):
-   - most Razer devices: install openrazer for your distro (for example `openrazer-driver-dkms` on Arch)
-   - **BlackShark V3 Pro**: it needs the patched driver from
-     [Stealthee/openrazer-v3pro-custom-driver](https://github.com/Stealthee/openrazer-v3pro-custom-driver)
-     (recommended). Without it, for example on a kernel that only loads signed modules such as CachyOS's EAC kernel,
-     Lynapse controls the headset directly through `/dev/hidraw` with the same settings; the installer adds the udev
-     rule this needs. The **BlackShark V3** and **Viper V3 Pro** work without their driver the same way (the V3 is
-     untested).
+1. **Choose how Lynapse talks to your device** (Lynapse uses the driver if it is loaded):
+
+   | Device | With OpenRazer | Without OpenRazer |
+   |---|---|---|
+   | BlackShark V3 Pro | [Patched driver](https://github.com/Stealthee/openrazer-v3pro-custom-driver) + [USB quirk](#usb-quirk-for-the-blackshark-v3-and-v3-pro) | Yes, with the [USB quirk](#usb-quirk-for-the-blackshark-v3-and-v3-pro) |
+   | BlackShark V3 | [Patched driver](https://github.com/Stealthee/openrazer-v3pro-custom-driver) + [USB quirk](#usb-quirk-for-the-blackshark-v3-and-v3-pro) | Yes, with the [USB quirk](#usb-quirk-for-the-blackshark-v3-and-v3-pro) (untested, testers wanted) |
+   | Viper V3 Pro | Stock OpenRazer | Yes, no quirk needed |
+   | Any other Razer device | Stock OpenRazer (for example `openrazer-driver-dkms` on Arch) | Name and battery at most |
+
+   Without OpenRazer is the way to go on kernels that only load signed modules, such as CachyOS's EAC kernel. Lynapse
+   then controls the device directly through `/dev/hidraw`; its installer adds the udev rule this needs.
 2. **Lynapse:**
    ```sh
    git clone https://github.com/Stealthee/Lynapse2.git
@@ -121,6 +128,50 @@ Made on KDE Plasma (Wayland). The tray and window work elsewhere; the per-game f
    for that), builds the app, installs it to `~/.local/bin/razerctl` with an app-menu entry and autostart, and with
    Spatial Audio also sets up the PipeWire filter. Connect the headset first so the filter is pointed at it.
    Options: `--no-deps`, `--no-autostart`, `--hrir FILE`. `./install.sh --help` lists them.
+
+### USB quirk for the BlackShark V3 and V3 Pro
+
+When it is plugged in, the headset's dongle checks how the PC reads it. Read the usual Linux way, it plays sound but
+ignores all settings and reports no battery. A kernel option makes Linux read it the way Windows does. You need it
+**with or without OpenRazer**, and you need both:
+
+**1. A kernel that has this quirk** (check yours with `uname -r`):
+
+| Kernel series | Minimum version |
+|---|---|
+| 7.2 and newer | any |
+| 7.1 | 7.1.9 |
+| 6.18 LTS | 6.18.45 |
+| 6.12 LTS, 6.6 LTS | not available |
+
+**2. The option for your headset**, added to your kernel command line:
+
+| Headset | Kernel option |
+|---|---|
+| **BlackShark V3 Pro** | `usbcore.quirks=1532:0577:r,1532:0576:r` |
+| **BlackShark V3** | `usbcore.quirks=1532:057a:r,1532:0579:r` |
+
+(The first ID is the dongle, the second the USB cable.) If you already have a `usbcore.quirks=` option, add these to it
+with a comma; don't add a second one. It can't go in `/etc/modprobe.d` on most distros, because `usbcore` is built into
+the kernel.
+
+Where to add it:
+
+| Boot loader | Edit | Then run |
+|---|---|---|
+| GRUB | `GRUB_CMDLINE_LINUX_DEFAULT` in `/etc/default/grub` | `sudo grub-mkconfig -o /boot/grub/grub.cfg` (Debian/Ubuntu: `sudo update-grub`) |
+| GRUB on Fedora | nothing | `sudo grubby --update-kernel=ALL --args="<option>"` |
+| systemd-boot (CachyOS) | `LINUX_OPTIONS` in `/etc/sdboot-manage.conf` | `sudo sdboot-manage gen` |
+| Limine (CachyOS) | `KERNEL_CMDLINE[default]` in `/etc/default/limine` | `sudo limine-mkinitcpio` |
+| rEFInd | the line you boot with in `/boot/refind_linux.conf` | nothing |
+
+If you boot more than one kernel (for example the EAC kernel), make sure the one you boot has the option too.
+
+**3. Reboot, then unplug the dongle and plug it back in.** To check that the option is on:
+```sh
+cat /sys/module/usbcore/parameters/quirks
+```
+It should print the IDs from the table above.
 
 **Update:** Lynapse tells you when a new version is out (a notification, plus an entry in the tray menu; switch it off
 under Settings → Check for updates). To update, run this in your Lynapse2 folder:
