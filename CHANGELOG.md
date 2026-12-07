@@ -14,8 +14,10 @@
     **Show all monitors** lists the rest (with an undo).
 - **Viper V3 Pro works without the OpenRazer driver** (cable and dongle), for example on CachyOS's EAC kernel:
   battery, charging, DPI and stages, polling rate, sleep timer, low power mode and dongle light.
-- **BlackShark V3 works without the OpenRazer driver** too, battery included. **Not yet tested on a real V3**: please
-  [open an issue](https://github.com/Stealthee/Lynapse2/issues) to say whether it works.
+- **BlackShark V3 works without the OpenRazer driver** too, battery included. Not yet tested on a real V3.
+- **Tester wanted: BlackShark V3 (non-Pro).** We need someone with a V3 to confirm it works with the OpenRazer driver
+  off, such as on CachyOS's EAC kernel: do the battery, EQ, sidetone and other settings show up and change? Please
+  [open an issue](https://github.com/Stealthee/Lynapse2/issues) and tell us, working or not.
 
 With the driver loaded, Lynapse keeps using it. `./update.sh` asks for your password once, to give Lynapse access to
 these devices.

@@ -3,6 +3,9 @@
 **New in 2.2:** Audio Swap (sound moves to your speakers when the headset is off), and the Viper V3 Pro and BlackShark V3
 now work without the OpenRazer driver too. See the [changelog](CHANGELOG.md).
 
+**Tester wanted:** have a BlackShark V3 (non-Pro)? Help us confirm it works with the OpenRazer driver off, such as on
+CachyOS's EAC kernel, and [open an issue](https://github.com/Stealthee/Lynapse2/issues) with how it went.
+
 **Razer device settings for Linux, laid out like Razer Synapse.** A small tray app (Rust + Tauri) that talks to your
 devices through the [openrazer](https://openrazer.github.io) kernel driver and to your audio through PipeWire.
 
