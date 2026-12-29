@@ -1162,6 +1162,8 @@ PAGES.headset['SOUND'] = async d => {
   await thxCheck(); const thx = await getv('v3pro_thx_spatial_audio', '0');
   let eq = Number.parseInt(await getv('v3pro_headphone_eq', '0'), 10); if (!(eq >= 0 && eq < 5)) eq = 0;
   const gc = +(await getv('game_chat_balance', '10'));
+  const chatVol = await invoke('audio_get', { kind: 'chat', needle: audioNeedle() }).catch(() => null);
+  const chatFollow = await invoke('chat_follow_get').catch(() => false);
   let gcCur = gc, gcLocked = (await invoke('gc_lock_get').catch(() => null)) != null;
   const vol = await audioGet('game');
   const volOn = mem('vol_section_on', true) !== false;
@@ -1208,6 +1210,8 @@ PAGES.headset['SOUND'] = async d => {
           })}</h3>
           <div id="${volWrap}" class="${volOn ? '' : 'locked'}">
           ${vol == null ? '<p class="muted">Headset audio output not found in PipeWire.</p>' : slider({ min: 0, max: 100, val: vol, ends: ['0', '100'], onInput: v => (lastWrite = Date.now(), invoke('audio_set', { kind: 'game', needle: audioNeedle(), value: v }).catch(toast)) })}
+          ${chatVol == null ? '' : `<div class="row" style="display:flex;align-items:center;justify-content:space-between;margin-top:14px">Volume wheel controls game and chat ${toggle(chatFollow, on => invoke('chat_follow_set', { on }).catch(toast))}</div>
+            <p class="muted" style="font-size:13px;margin-top:6px">Chat (Discord) follows the game volume and mute. The balance below still works.</p>`}
           <a href="#" style="color:#ddd;font-size:17px;display:inline-block;margin:10px 0 18px" id="${bind(el => el.onclick = e => { e.preventDefault(); invoke('open_settings', { which: 'mixer' }).catch(() => invoke('open_settings', { which: 'sound' }).catch(toast)); })}">Volume Mixer ↗</a>
           <div class="label">Game/Chat Balance</div>
           ${has('game_chat_balance') ? slider({ min: 0, max: 20, val: gc, nobubble: true, ends: ['🎧 MORE CHAT', 'MORE GAME 🎮', '|'], onInput: async v => {

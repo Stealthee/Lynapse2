@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.2.1 (2026-12-29)
+
+### Fixed
+- **The volume wheel now controls game and chat together** (BlackShark V3 Pro). It used to change only game sound, so
+  Discord stayed at full volume. Chat now follows the game volume, mute included. The scroll wheel still shifts the
+  balance between game and chat.
+  - On by default. To go back, switch off **Volume wheel controls game and chat** (Sound tab, under Volume).
+  - Discord may sound quieter after updating, because it no longer stays at 100%. Scroll towards chat to raise it.
+  - Scroll wheel does nothing? Check that **Lock balance** is off in the Sound tab.
+  - Avoid the headset's **Chat** slider in your desktop's volume menu: on Linux it moves the game volume instead.
+- **Audio Swap** no longer changes your default speakers or microphone if you had already picked something other than
+  the headset.
+
+### Docs
+- The README explains how to use Lynapse without OpenRazer, and how to set the USB option the BlackShark V3 and V3 Pro
+  need.
+
 ## 2.2.0 (2026-12-07)
 
 ### New
