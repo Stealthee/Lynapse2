@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.2 (2026-12-30)
+
+### Fixed
+- **Audio Swap: your microphone now comes back to the headset reliably.** When you turned the headset back on, an app
+  such as Discord could stay on the other microphone, so nobody heard you. Lynapse now keeps checking and moves it back.
+
+### Changed
+- New app and tray icon, and matching artwork in the README.
+
 ## 2.2.1 (2026-12-29)
 
 ### Fixed

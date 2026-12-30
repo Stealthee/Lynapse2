@@ -1,5 +1,7 @@
 # Lynapse 2.2
 
+![Lynapse2: a green headset with a mouse and keyboard](docs/lynapse2.png)
+
 **New in 2.2:** Audio Swap (sound moves to your speakers when the headset is off), and the Viper V3 Pro and BlackShark V3
 now work without the OpenRazer driver too. See the [changelog](CHANGELOG.md).
 

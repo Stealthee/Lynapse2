@@ -1,6 +1,6 @@
 [package]
 name = "razerctl"
-version = "2.2.1"
+version = "2.2.2"
 description = "Synapse-style control app for Razer devices on Linux"
 edition = "2021"
 

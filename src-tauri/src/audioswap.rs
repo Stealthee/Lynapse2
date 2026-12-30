@@ -162,7 +162,7 @@ fn is_headset(k: Kind, name: &str) -> bool {
 }
 
 #[derive(Clone)]
-struct Stream { index: u64, key: String, dev: String, pinned: bool }
+struct Stream { index: u64, key: String, dev: String, pinned: bool, wants_headset: bool }
 
 fn stream_list(k: Kind, devs: &BTreeMap<u64, String>) -> Vec<Stream> {
     list(k.streams()).iter().filter_map(|v| {
@@ -177,6 +177,7 @@ fn stream_list(k: Kind, devs: &BTreeMap<u64, String>) -> Vec<Stream> {
             key: key.to_string(),
             dev: devs.get(&v[k.name()].as_u64()?).cloned().unwrap_or_default(),
             pinned: !s(p, "target.object").is_empty(),
+            wants_headset: is_headset(k, s(p, "target.object")),
         })
     }).collect()
 }
@@ -224,9 +225,10 @@ fn plan_home(streams: &[Stream], have: &BTreeSet<String>, away: &str, default: &
 /// Headset in use, but a stream sits on the swap speakers / swap mic: WirePlumber remembers the last device of each app
 /// and puts an app's NEW streams there (e.g. the next video in a browser). Nothing belongs on the swap sink now.
 /// The mic is a normal device others may use, so there only apps we once moved and that didn't ask for it themselves.
+/// One that asked for the headset is ours to bring back: a single move can fail, and it would stay on the swap mic.
 fn plan_strays(k: Kind, streams: &[Stream], have: &BTreeSet<String>, away: &str, default: &str, homes: &BTreeMap<String, String>) -> Vec<(u64, String)> {
     let thx = streams.iter().map(|x| x.dev.as_str()).find(|d| *d == crate::THX_SINK || *d == crate::THX_SINK_OLD);
-    streams.iter().filter(|x| x.dev == away && (k == Kind::Sink || (!x.pinned && homes.contains_key(&x.key)))).filter_map(|x| {
+    streams.iter().filter(|x| x.dev == away && (k == Kind::Sink || ((!x.pinned || x.wants_headset) && homes.contains_key(&x.key)))).filter_map(|x| {
         let to = homes.get(&x.key).map(String::as_str).filter(|h| have.contains(*h)).or(thx).unwrap_or(default);
         (to != away && !to.is_empty()).then(|| (x.index, to.to_string()))
     }).collect()
@@ -653,7 +655,7 @@ mod tests {
     use super::*;
     const GAME: &str = "alsa_output.usb-Razer_Inc_BlackShark_V3_Pro_0000000000000000-00.stereo-game";
     const CHAT: &str = "alsa_output.usb-Razer_Inc_BlackShark_V3_Pro_0000000000000000-00.stereo-chat";
-    fn st(index: u64, key: &str, dev: &str, pinned: bool) -> Stream { Stream { index, key: key.into(), dev: dev.into(), pinned } }
+    fn st(index: u64, key: &str, dev: &str, pinned: bool) -> Stream { Stream { index, key: key.into(), dev: dev.into(), pinned, wants_headset: false } }
     fn have(v: &[&str]) -> BTreeSet<String> { v.iter().map(|x| x.to_string()).collect() }
 
     #[test]
@@ -694,6 +696,17 @@ mod tests {
         let m: BTreeMap<String, String> = [("Chrome".into(), "headset".into())].into();
         assert_eq!(plan_strays(Kind::Source, &[st(1, "parecord", "mic", true), st(2, "x", "mic", false), st(3, "Chrome", "mic", false)], &have(&["mic", "headset"]), "mic", "headset", &m),
                    vec![(3, "headset".into())]);
+    }
+    #[test]
+    fn a_mic_stream_stuck_on_the_swap_mic_is_retried() {
+        let mic = "alsa_input.usb-Razer_Inc_BlackShark_V3_Pro_0000000000000000-00.mono-chat";
+        assert!(is_headset(Kind::Source, mic));
+        let homes: BTreeMap<String, String> = [("discord_mic".into(), mic.into()), ("rec".into(), mic.into())].into();
+        let stuck = [Stream { wants_headset: true, ..st(1, "discord_mic", "mic", true) }, st(2, "rec", "mic", true)];
+        // brought back every round until it sticks; the one that asked for the swap mic stays
+        for _ in 0..2 { assert_eq!(plan_strays(Kind::Source, &stuck, &have(&["mic", mic]), "mic", mic, &homes), vec![(1, mic.into())]); }
+        // headset gone: nothing to move to but the default, never to the swap mic itself
+        assert!(plan_strays(Kind::Source, &stuck, &have(&["mic"]), "mic", "mic", &homes).is_empty());
     }
     #[test]
     fn default_changes_only_if_it_was_the_headset() {
