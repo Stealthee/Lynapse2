@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Audio Swap: monitors no longer stay silent after the screens sleep.** Lynapse restarts their sound when the screens
+  wake up, with the volume turned down first. Expect a gap of a second or two. If a monitor is still silent, use the new
+  **Fix silent monitors** button on the Audio Swap page.
+
 ## 2.2.2 (2026-12-30)
 
 ### Fixed

@@ -1377,6 +1377,12 @@ PAGES.headset['AUDIO SWAP'] = async () => {
     toast([add.length && 'New: ' + add.join(', '), gone.length && 'Removed: ' + gone.join(', ')].filter(Boolean).join('  ·  ')
       || (now.hidden.length ? 'More monitors can play sound: see Speakers & Monitors.' : `No new devices. ${now.speakers.filter(x => x.present).length} speakers and ${now.mics.length} mics found.`), true);
   };
+  // Fix silent monitors: the engine turns the volume down, re-opens the outputs and brings the volume back
+  const fixMons = async el => {
+    el.textContent = 'Fixing…'; el.classList.add('locked'); lastWrite = Date.now();
+    try { await invoke('swap_fix_monitors'); toast('Monitor sound restarted.', true); } catch (e) { toast(e); }
+    render();
+  };
   const monitors = async on => { try { await invoke('swap_monitors', { on }); } catch (e) { toast(e); } render(); };
   const all = sp.filter(x => x.present && x.plugged), allOn = all.length && all.every(x => x.on);
   const mons = all.filter(x => x.kind === 'Monitor');
@@ -1412,7 +1418,8 @@ PAGES.headset['AUDIO SWAP'] = async () => {
       ${mons.length ? flat('All monitors', () => pick(mons.map(x => x.name))) : ''}
       <button class="flatbtn" style="margin-left:auto" data-tip="Look again for speakers, monitors and mics" id="${bind(el => el.onclick = () => rescan(el))}">⟳ Rescan</button></div>
       ${st.hidden.length ? `<div class="swaphint"><p>Your graphics card can play sound on <b>${st.hidden.map(esc).join(', ')}</b>, but is set to one monitor at a time. Showing them all switches it to its Pro Audio profile; monitor sound may cut out for a second.</p>${flat('Show all monitors', () => monitors(true))}</div>` : ''}
-      ${sp.map(row).join('') || '<p class="muted">No other speakers found.</p>'}${Object.keys(c.cards || {}).length ? `<div style="margin-top:18px">${flat('Undo Show all monitors', () => monitors(false))}</div>` : ''}`)}
+      ${sp.map(row).join('') || '<p class="muted">No other speakers found.</p>'}
+      ${sp.some(x => x.on && x.present && x.kind === 'Monitor') ? `<div class="${lock}" style="margin-top:18px"><button class="flatbtn" id="${bind(el => el.onclick = () => fixMons(el))}">Fix silent monitors</button>${naNote('For when a monitor has no sound after sleeping. Lynapse also does this by itself when the screens wake up.')}</div>` : ''}${Object.keys(c.cards || {}).length ? `<div style="margin-top:18px">${flat('Undo Show all monitors', () => monitors(false))}</div>` : ''}`)}
   </div></div>`;
 };
 

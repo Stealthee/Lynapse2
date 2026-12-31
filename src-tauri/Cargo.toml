@@ -20,6 +20,8 @@ zbus = "5"
 png = "0.18"
 tiny-skia = "0.11"
 fontdue = "0.9"
+wayland-client = "0.31"
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 
 [profile.release]
 opt-level = 3

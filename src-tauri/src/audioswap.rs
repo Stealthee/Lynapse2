@@ -76,9 +76,9 @@ struct Saved {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Headset { On, Off, Unknown }
 
-struct Engine { cfg: Config, headset: Headset, away: bool, error: String, kick: bool }
+struct Engine { cfg: Config, headset: Headset, away: bool, error: String, kick: bool, /* re-open the monitors' sound outputs */ reopen: bool, /* last time a screen woke up */ woke: Option<Instant> }
 static ENGINE: LazyLock<Mutex<Engine>> = LazyLock::new(|| {
-    Mutex::new(Engine { cfg: read_json(&cfg_path()), headset: Headset::Unknown, away: read_json::<Saved>(&saved_path()).away, error: String::new(), kick: false })
+    Mutex::new(Engine { cfg: read_json(&cfg_path()), headset: Headset::Unknown, away: read_json::<Saved>(&saved_path()).away, error: String::new(), kick: false, reopen: false, woke: None })
 });
 static KICK: Condvar = Condvar::new();
 
@@ -394,17 +394,70 @@ fn sync_links(cfg: &Config) {
     for (a, b) in have.difference(&want) { let _ = Command::new("pw-link").args(["-d", a, b]).output(); }
 }
 
+// ---------------------------------------------------------------- monitors that went silent while asleep
+// A monitor can drop its audio when the screen sleeps. An output that stayed open through that keeps "playing" into
+// nothing after the wake-up; closing and re-opening just that output brings the sound back (no PipeWire restart).
+/// Give the monitors this long after waking before their outputs are re-opened.
+const WAKE_SETTLE: Duration = Duration::from_secs(4);
+
+fn is_monitor(sink: &str) -> bool { sink.starts_with("alsa_output.") && (sink.contains(".pro-output-") || sink.contains("hdmi")) }
+/// Connector -> is that screen asleep? For desktops without KDE's signal (screenwake.rs).
+fn screens() -> BTreeMap<String, bool> {
+    fs::read_dir("/sys/class/drm").into_iter().flatten().flatten().filter_map(|e| {
+        let read = |f: &str| fs::read_to_string(e.path().join(f)).ok();
+        if read("status")?.trim() != "connected" { return None }
+        Some((e.file_name().to_string_lossy().into_owned(), read("dpms")?.trim() != "On"))
+    }).collect()
+}
+fn woke(before: &BTreeMap<String, bool>, now: &BTreeMap<String, bool>) -> bool {
+    now.iter().any(|(c, asleep)| !asleep && before.get(c) == Some(&true))
+}
+/// Runs on the engine thread only, so the lowered volume is never mistaken for the user's own level.
+fn reopen_monitors(cfg: &Config) {
+    let sinks = list("sinks");
+    let mons: Vec<&str> = sinks.iter().map(|v| s(v, "name")).filter(|n| is_monitor(n) && cfg.speakers.iter().any(|x| x == n)).collect();
+    if mons.is_empty() { return }
+    let level = || list("sinks").iter().find(|v| s(v, "name") == SWAP).and_then(volume_of);
+    let vol = level().unwrap_or(cfg.volume);
+    eprintln!("audio swap: re-opening {} monitor output(s)", mons.len());
+    // quiet first: the sound can come back much louder than expected
+    let mut set = vol / 4;
+    set_volume(set);
+    let suspend = |on: &str| for m in &mons { let _ = Command::new("pactl").args(["suspend-sink", m, on]).output(); };
+    suspend("1");
+    sleep(Duration::from_secs(2));
+    suspend("0");
+    sleep(Duration::from_secs(1));
+    for step in 2..=4 {
+        if level().is_some_and(|v| v != set) { return } // the user changed it meanwhile: theirs wins
+        set = vol * step / 4;
+        set_volume(set);
+        sleep(Duration::from_millis(300));
+    }
+}
+
 // ---------------------------------------------------------------- engine
 pub fn start() {
+    crate::screenwake::start(|| {
+        let mut e = ENGINE.lock();
+        (e.woke, e.kick) = (Some(Instant::now()), true);
+        KICK.notify_all();
+    });
     std::thread::Builder::new().name("audioswap".into()).spawn(engine).ok();
 }
 fn engine() {
     let mut sv: Saved = read_json(&saved_path());
     let mut retry = Instant::now();
     let mut late: Option<Instant> = None; // a second tidy-up shortly after the headset came back
+    let mut screen = screens();
+    let mut wake: Option<Instant> = None;
     sleep(Duration::from_secs(2));
     loop {
-        let cfg = ENGINE.lock().cfg.clone();
+        let (cfg, asked, woken) = { let mut e = ENGINE.lock(); (e.cfg.clone(), e.reopen, e.woke.take()) };
+        let now = screens();
+        if woke(&screen, &now) { wake = Some(Instant::now()); }
+        if woken.is_some() { wake = woken; }
+        screen = now;
         let before = sv.clone();
         if !cfg.enabled {
             if sv.away { to_home(&cfg, &mut sv, true); }
@@ -443,6 +496,10 @@ fn engine() {
                 to_home(&cfg, &mut sv, fresh);
                 if !fresh { late = None; }
             }
+            if up && (asked || wake.is_some_and(|t| t.elapsed() >= WAKE_SETTLE)) {
+                reopen_monitors(&cfg);
+                wake = None;
+            }
             // remember the level set with the volume keys
             if up {
                 let v = list("sinks").iter().find(|x| s(x, "name") == SWAP).and_then(volume_of);
@@ -459,8 +516,9 @@ fn engine() {
         if sv != before { write_json(&saved_path(), &sv); }
         let mut e = ENGINE.lock();
         e.away = sv.away;
+        if asked { e.reopen = false; }
         if !e.kick {
-            let secs = if !cfg.enabled { 3600 } else if sv.away || late.is_some() { 3 } else { 6 };
+            let secs = if !cfg.enabled { 3600 } else if sv.away || wake.is_some() || late.is_some() { 3 } else { 6 };
             KICK.wait_for(&mut e, Duration::from_secs(secs));
         }
         e.kick = false;
@@ -569,6 +627,25 @@ pub async fn swap_set(patch: Value) -> Result<(), String> {
 pub fn swap_rescan() {
     ENGINE.lock().kick = true;
     KICK.notify_all();
+}
+/// "Fix silent monitors": returns when the outputs are open again.
+#[tauri::command]
+pub async fn swap_fix_monitors() -> Result<(), String> {
+    crate::blocking(|| {
+        {
+            let mut e = ENGINE.lock();
+            if !e.cfg.enabled { return Err("Switch Audio Swap on first.".into()) }
+            if !e.cfg.speakers.iter().any(|x| is_monitor(x)) { return Err("No monitor is ticked.".into()) }
+            (e.reopen, e.kick) = (true, true);
+        }
+        KICK.notify_all();
+        for _ in 0..150 {
+            sleep(Duration::from_millis(100));
+            let e = ENGINE.lock();
+            if !e.reopen { return if e.error.is_empty() { Ok(()) } else { Err(e.error.clone()) } }
+        }
+        Err("The monitors did not answer in time.".into())
+    }).await
 }
 /// "Show all monitors" (on) / its undo. Live profile change; only sound on that graphics card blips.
 #[tauri::command]
@@ -734,6 +811,17 @@ mod tests {
         assert!(hidden_monitors(&[card("output:hdmi-stereo", "analog-output")]).is_empty());
         let one = json!({ "name": "c", "active_profile": "output:hdmi-stereo", "profiles": { "pro-audio": {} }, "ports": { "hdmi-output-0": { "availability": "available" } } });
         assert!(hidden_monitors(&[one]).is_empty());
+    }
+    #[test]
+    fn only_a_screen_that_slept_counts_as_waking() {
+        let m = |v: &[(&str, bool)]| v.iter().map(|(c, a)| (c.to_string(), *a)).collect::<BTreeMap<_, _>>();
+        assert!(woke(&m(&[("DP-1", true), ("DP-2", false)]), &m(&[("DP-1", false), ("DP-2", false)])));
+        assert!(!woke(&m(&[("DP-1", false)]), &m(&[("DP-1", false)])));
+        assert!(!woke(&m(&[("DP-1", false)]), &m(&[("DP-1", true)])));
+        assert!(!woke(&m(&[("DP-1", true)]), &m(&[("DP-1", true)])));
+        assert!(!woke(&m(&[]), &m(&[("DP-3", false)])));
+        assert!(is_monitor("alsa_output.pci-0000_01_00.1.pro-output-3") && is_monitor("alsa_output.pci-0000_01_00.1.hdmi-stereo"));
+        assert!(!is_monitor("alsa_output.usb-dac.analog-stereo") && !is_monitor(GAME));
     }
     #[test]
     fn ports_and_links() {
