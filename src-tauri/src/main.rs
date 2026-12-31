@@ -69,9 +69,10 @@ struct Device {
 }
 
 /// Devices with full pages: Viper V3 Pro (wired 00c0 / dongle 00c1), BlackShark V3 Pro (dongle 0577 / wired 0576),
+/// BlackShark V3 Pro for Xbox (dongle 0a55 / wired 0a4e),
 /// and BlackShark V3 (wired 0579 / dongle 057a).
-const FOCUSED_PIDS: &[&str] = &["00c0", "00c1", "0579", "057a", "0577", "0576"];
-const BLACKSHARK_V3_PRO_PIDS: &[&str] = &["0577", "0576"];
+const FOCUSED_PIDS: &[&str] = &["00c0", "00c1", "0579", "057a", "0577", "0576", "0a55", "0a4e"];
+const BLACKSHARK_V3_PRO_PIDS: &[&str] = &["0577", "0576", "0a55", "0a4e"];
 
 impl Device {
     /// sysfs dir of the focused device of this kind (the one the Viper/BlackShark-specific features drive)

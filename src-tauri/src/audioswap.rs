@@ -26,9 +26,9 @@ use std::{
 
 /// In the PipeWire device names of both the V3 and the V3 Pro.
 const NEEDLE: &str = "BlackShark_V3";
-/// HID_ID endings: 2.4 GHz dongles (V3 Pro, V3) and the same headsets on their USB cable.
-const DONGLES: [&str; 2] = ["00001532:00000577", "00001532:0000057A"];
-const CABLES: [&str; 2] = ["00001532:00000576", "00001532:00000579"];
+/// HID_ID endings: 2.4 GHz dongles (V3 Pro, V3, V3 Pro Xbox) and the same headsets on their USB cable.
+const DONGLES: [&str; 3] = ["00001532:00000577", "00001532:0000057A", "00001532:00000A55"];
+const CABLES: [&str; 3] = ["00001532:00000576", "00001532:00000579", "00001532:00000A4E"];
 const SWAP: &str = "lynapse_swap";
 const SWAP_OUT: &str = "effect_output.lynapse-swap";
 const UNIT: &str = "lynapse-audioswap.service";

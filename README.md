@@ -26,6 +26,7 @@ Every other Razer mouse, headset or keyboard gets a basic page with whatever its
 | Device | Type | USB ID | Support | Tested firmware | Driver |
 |---|---|---|---|---|---|
 | **Razer BlackShark V3 Pro** | Wireless headset | `1532:0577` (dongle), `1532:0576` (cable) | Full | 1.3.3 | [Patched openrazer driver](https://github.com/Stealthee/openrazer-v3pro-custom-driver), or none. [USB quirk](#usb-quirk-for-the-blackshark-v3-and-v3-pro) needed |
+| **Razer BlackShark V3 Pro for Xbox** | Wireless headset | `1532:0a55` (dongle), `1532:0a4e` (cable) | Experimental, not confirmed yet ([#3](https://github.com/Stealthee/Lynapse2/issues/3)) | — | None. [USB quirk](#usb-quirk-for-the-blackshark-v3-and-v3-pro) needed |
 | **Razer BlackShark V3** | Wireless headset | `1532:057a` (dongle), `1532:0579` (cable) | Full (no Pro-only features) | not reported by the driver | [Patched openrazer driver](https://github.com/Stealthee/openrazer-v3pro-custom-driver), or none. [USB quirk](#usb-quirk-for-the-blackshark-v3-and-v3-pro) needed |
 | **Razer Viper V3 Pro** | Wireless mouse | `1532:00c1` (dongle), `1532:00c0` (cable) | Full | 1.14 | Stock [openrazer](https://openrazer.github.io), or none |
 | Any other Razer device | Mouse / headset / keyboard | — | Basic | — | Stock openrazer |
@@ -151,6 +152,7 @@ ignores all settings and reports no battery. A kernel option makes Linux read it
 | Headset | Kernel option |
 |---|---|
 | **BlackShark V3 Pro** | `usbcore.quirks=1532:0577:r,1532:0576:r` |
+| **BlackShark V3 Pro for Xbox** (experimental) | `usbcore.quirks=1532:0a55:r,1532:0a4e:r` |
 | **BlackShark V3** | `usbcore.quirks=1532:057a:r,1532:0579:r` |
 
 (The first ID is the dongle, the second the USB cable.) If you already have a `usbcore.quirks=` option, add these to it

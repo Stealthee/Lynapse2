@@ -38,6 +38,10 @@ pub const VROOT: &str = "/razerctl-hidraw";
 const VID: &str = "1532";
 const PID_PRO: &str = "0577"; // 2.4 GHz dongle
 const PID_PRO_WIRED: &str = "0576"; // USB-C cable
+// V3 Pro for Xbox: same commands expected, not yet confirmed on hardware (issue #3). Dongle/cable roles are taken
+// from the USB product names ("... Xbox" / "... Xbox USB").
+const PID_PRO_XBOX: &str = "0a55"; // dongle
+const PID_PRO_XBOX_WIRED: &str = "0a4e"; // USB-C cable
 const PID_V3: &str = "057a"; // plain V3: dongle
 const PID_V3_WIRED: &str = "0579"; // plain V3: cable
 const LEN: usize = 64;
@@ -340,11 +344,11 @@ impl Dev {
         if self.dongle() { 0x80 } else { 0x00 }
     }
     fn dongle(&self) -> bool {
-        self.pid == PID_PRO || self.pid == PID_V3
+        [PID_PRO, PID_PRO_XBOX, PID_V3].contains(&self.pid.as_str())
     }
 
     fn is_pro(&self) -> bool {
-        self.pid == PID_PRO || self.pid == PID_PRO_WIRED
+        [PID_PRO, PID_PRO_WIRED, PID_PRO_XBOX, PID_PRO_XBOX_WIRED].contains(&self.pid.as_str())
     }
 
     fn raw_write(&self, f: &mut fs::File, buf: &[u8]) -> io::Result<()> {
@@ -802,7 +806,7 @@ pub trait Backend: Send + Sync {
 
 static DEVS: LazyLock<Mutex<Vec<Arc<dyn Backend>>>> = LazyLock::new(|| Mutex::new(vec![]));
 
-const HEADSETS: [&str; 4] = [PID_PRO, PID_PRO_WIRED, PID_V3, PID_V3_WIRED];
+const HEADSETS: [&str; 6] = [PID_PRO, PID_PRO_WIRED, PID_PRO_XBOX, PID_PRO_XBOX_WIRED, PID_V3, PID_V3_WIRED];
 const MICE: [&str; 2] = [crate::mousehid::PID_WIRED, crate::mousehid::PID_DONGLE];
 
 fn read_trim(p: &Path) -> Option<String> {
